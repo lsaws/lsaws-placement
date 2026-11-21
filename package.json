@@ -1,0 +1,28 @@
+{
+  "name": "lsaws-placement",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "demo-data": "node scripts/make-demo-data.mjs"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.6.0",
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.0.0",
+    "vite": "^7.0.0"
+  },
+  "description": "Open-source campus placement records platform for colleges: students, opportunities, selection rounds, offers and a student portal. Runs on Cloudflare Pages + D1.",
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lsaws/lsaws-placement"
+  }
+}

@@ -1,0 +1,10 @@
+# LOCAL TESTING ONLY. Do NOT commit this as wrangler.toml when deploying from GitHub:
+# Cloudflare would then ignore the bindings and variables you set in the dashboard.
+name = "college-placement"
+compatibility_date = "2025-01-01"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "college-placement-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"

@@ -1,0 +1,427 @@
+import { Fragment, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import { useStore } from './StaffApp.jsx';
+import { Icon, Chip, Empty, Tabs, Seg, SearchBox, Rail, StageChip, Track, Modal, Field, Menu, CompanyLogo, useSort, sortRows, usePager, useSelection, useToast, confirm, useDebounced } from '../ui.jsx';
+import { stageList, isClosed, reachedOffer, CLOSED_OUTCOMES } from '../../shared/stages.js';
+import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
+import { FIELDS, FIELD, fullName, mapHeaders, normReg, normEmail, last10, splitName, titleCase } from '../../shared/fields.js';
+import { post, patch, del } from '../lib/api.js';
+import { fmtDate, fmtShort, fmtDT, lpa, pct, headerIndex, todayISO } from '../lib/format.js';
+import { downloadXlsx, downloadJson, readSheets, readAny } from '../lib/sheets.js';
+import { JDView } from '../components/JobDescription.jsx';
+import { DS_TONE, driveCounts } from './Drives.jsx';
+import DriveEditor from './DriveEditor.jsx';
+import StudentDrawer from './StudentDrawer.jsx';
+import { EligibilityFields, matches } from '../components/Eligibility.jsx';
+
+export default function DriveDetail() {
+  const { id } = useParams();
+  const st = useStore(); const toast = useToast(); const nav = useNavigate();
+  const d = st.dById.get(id);
+  const [tab, setTab] = useState('cand');
+  const [edit, setEdit] = useState(false);
+  const [student, setStudent] = useState(null);
+  const apps = st.appsByDrive.get(id) || [];
+  const c = useMemo(() => (d ? driveCounts(d, apps, st.students, st.activeOfferCount) : null), [d, apps, st.students, st.activeOfferCount]);
+  if (!d) return <Empty title="Opportunity not found" action={<button className="btn" onClick={() => nav('/staff/opportunities')}>Back to opportunities</button>} />;
+  const W = st.canWrite;
+
+  const setStatus = async (status) => { try { const r = await patch(`drives/${id}`, { status }); st.merge('drives', [r.drive]); toast(status === 'Open' ? 'Published — eligible students can apply now' : `Status: ${status}`); } catch (e) { toast(e.message, { bad: true }); } };
+  const duplicate = async () => { try { const { id: _i, created, publishedAt, updated, ...rest } = d; const r = await post('drives', { ...rest, status: 'Draft', role: (d.role || '') + ' (copy)' }); st.merge('drives', [r.drive]); nav(`/staff/opportunities/${r.drive.id}`); toast('Copied as a draft'); } catch (e) { toast(e.message, { bad: true }); } };
+  const remove = async () => {
+    if (!(await confirm({ title: 'Delete this opportunity?', body: `${apps.length} applications are deleted with it. Offers that were created automatically are removed too.`, danger: true, ok: 'Delete', typeToConfirm: d.companyName }))) return;
+    try { await del(`drives/${id}`); st.remove('drives', [id]); st.remove('apps', apps.map((a) => a.id)); st.reload(); nav('/staff/opportunities'); toast('Opportunity deleted'); } catch (e) { toast(e.message, { bad: true }); }
+  };
+
+  return <>
+    <button className="btn ghost sm mb8" onClick={() => nav('/staff/opportunities')}><Icon n="arrowL" />Opportunities</button>
+    <div className="ph">
+      <div>
+        <div className="row wrap" style={{ gap: 12 }}><CompanyLogo company={st.companyOf(d)} name={d.companyName} size={46} /><h1>{d.companyName}</h1><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></div>
+        <p>{d.role || d.title} · {d.type}{d.ctc ? ` · ${lpa(d.ctc)}` : d.ctcText ? ` · ${d.ctcText}` : ''}{d.location ? ` · ${d.location}` : ''}{d.deadline ? ` · apply by ${fmtDate(d.deadline)}` : ''}{d.driveDate ? ` · drive ${fmtDate(d.driveDate)}` : ''}</p>
+      </div>
+      {W && <div className="acts">
+        {d.status === 'Draft' && <button className="btn primary" onClick={() => setStatus('Open')}><Icon n="send" />Publish to students</button>}
+        {d.status === 'Open' && <button className="btn" onClick={() => setStatus('Applications closed')}>Close applications</button>}
+        {d.status === 'Applications closed' && <button className="btn" onClick={() => setStatus('In progress')}>Mark in progress</button>}
+        {['In progress', 'Applications closed'].includes(d.status) && <button className="btn" onClick={() => setStatus('Completed')}>Mark completed</button>}
+        <button className="btn" onClick={() => setEdit(true)}><Icon n="edit" />Edit</button>
+        <Menu items={[
+          d.status !== 'Open' && { label: 'Reopen applications', icon: 'unlock', fn: () => setStatus('Open') },
+          { label: 'Duplicate as draft', icon: 'copy', fn: duplicate },
+          d.status !== 'Cancelled' && { label: 'Cancel drive', icon: 'x', fn: () => setStatus('Cancelled') },
+          st.isAdmin && { label: 'Delete opportunity', icon: 'trash', danger: true, fn: remove },
+        ]} />
+      </div>}
+    </div>
+    <div className="stats">
+      <div className="stat"><div className="v">{c.eligible}</div><div className="l">eligible</div></div>
+      <div className="stat"><div className="v">{c.applied}</div><div className="l">applied</div><div className="s">{c.eligible ? Math.round((c.applied / c.eligible) * 100) : 0}% of eligible</div></div>
+      <div className="stat"><div className="v">{c.shortlisted}</div><div className="l">shortlisted</div></div>
+      <div className="stat"><div className="v">{c.inProcess}</div><div className="l">still in process</div></div>
+      <div className="stat"><div className="v" style={{ color: 'var(--ok)' }}>{c.selected}</div><div className="l">selected</div>{d.openings ? <div className="s">{d.openings} openings</div> : null}</div>
+    </div>
+    <Tabs value={tab} onChange={setTab} tabs={[{ k: 'cand', l: 'Candidates', n: apps.length }, { k: 'board', l: 'Board' }, { k: 'elig', l: 'Eligible, not applied' }, W && { k: 'results', l: 'Update round results' }, W && { k: 'import', l: 'Import responses' }, { k: 'about', l: 'Details' }].filter(Boolean)} />
+    {tab === 'cand' && <Candidates d={d} apps={apps} onStudent={setStudent} />}
+    {tab === 'board' && <Board d={d} apps={apps} onStudent={setStudent} />}
+    {tab === 'elig' && <EligibleList d={d} apps={apps} onStudent={setStudent} />}
+    {tab === 'results' && <RoundResults d={d} apps={apps} onDone={() => setTab('cand')} />}
+    {tab === 'import' && <ImportResponses d={d} onDone={() => setTab('cand')} />}
+    {tab === 'about' && <About d={d} />}
+    {edit && <DriveEditor drive={d} onClose={() => setEdit(false)} onSaved={() => setEdit(false)} />}
+    {student && <StudentDrawer id={student} onClose={() => setStudent(null)} />}
+  </>;
+}
+
+async function applyBulk(st, toast, ids, body, msg) {
+  try { const r = await post('apps/bulk', { ids, ...body }); if (r.removed?.length) st.remove('apps', r.removed); st.merge('apps', r.apps); st.replace('offers', r.offers); st.merge('students', r.students); toast(msg); return true; } catch (e) { toast(e.message, { bad: true }); return false; }
+}
+
+/* ---------- candidates table ---------- */
+function Candidates({ d, apps, onStudent }) {
+  const st = useStore(); const toast = useToast();
+  const [q, setQ] = useState(''); const dq = useDebounced(q);
+  const [stage, setStage] = useState('');
+  const [open, setOpen] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [exp, setExp] = useState(false);
+  const sel = useSelection();
+  const [sort, th] = useSort({ key: 'stage', dir: 'desc' });
+  const stages = stageList(d);
+  const W = st.canWrite;
+  const rows = useMemo(() => apps.map((a) => ({ a, s: st.sById.get(a.studentId) })).filter((r) => r.s), [apps, st.sById]);
+  const counts = useMemo(() => { const m = {}; rows.forEach(({ a }) => { const k = isClosed(a.stage) ? '__closed' : a.stage; m[k] = (m[k] || 0) + 1; }); return m; }, [rows]);
+  const list = useMemo(() => {
+    const t = dq.toLowerCase();
+    const l = rows.filter(({ a, s }) => (!stage || (stage === '__closed' ? isClosed(a.stage) : a.stage === stage)) && (!t || `${fullName(s)} ${s.regNo} ${s.email} ${s.mobile}`.toLowerCase().includes(t)));
+    return sortRows(l, sort, { name: (r) => fullName(r.s).toLowerCase(), stage: (r) => (isClosed(r.a.stage) ? -1 : stages.indexOf(r.a.stage)), applied: (r) => r.a.created, pg: (r) => (r.s.pgPct === '' ? '' : +r.s.pgPct), ug: (r) => (r.s.ugPct === '' ? '' : +r.s.ugPct), spec: (r) => r.s.spec1 });
+  }, [rows, dq, stage, sort, stages]);
+  const pg = usePager(list, 60);
+  const ids = pg.items.map((r) => r.a.id);
+  const allOn = ids.length > 0 && ids.every((x) => sel.has(x));
+  const setOne = async (a, stageTo) => { try { const r = await patch(`apps/${a.id}`, { stage: stageTo }); st.merge('apps', [r.app]); st.replace('offers', r.offers); st.merge('students', r.students); toast(reachedOffer(d, stageTo) ? `${stageTo}: offer recorded` : `Moved to ${stageTo}`); } catch (e) { toast(e.message, { bad: true }); } };
+
+  return <>
+    <div className="toolbar">
+      <SearchBox value={q} onChange={setQ} placeholder="Search candidate…" style={{ flex: '1 1 220px', maxWidth: 320 }} />
+      <div style={{ overflowX: 'auto', maxWidth: '100%' }}><Seg value={stage} onChange={setStage} items={[{ k: '', l: 'All', n: rows.length }, ...stages.filter((s) => counts[s]).map((s) => ({ k: s, l: s, n: counts[s] })), counts.__closed && { k: '__closed', l: 'Closed out', n: counts.__closed }].filter(Boolean)} /></div>
+      <span className="grow" />
+      <button className="btn" onClick={() => setExp(true)}><Icon n="down" />Export for company</button>
+      {W && <button className="btn primary" onClick={() => setAdding(true)}><Icon n="plus" />Add candidates</button>}
+    </div>
+    <div className="card fill">{list.length ? <><div className="tbl-wrap"><table className={`tbl ${W ? 'has-chk' : ''}`}>
+      <thead><tr>{W && <th className="chk sc0"><input type="checkbox" checked={allOn} onChange={(e) => sel.setAll(ids, e.target.checked)} aria-label="Select page" /></th>}{th('Candidate', 'name', 'sc1')}{th('Specialisation', 'spec')}{th('UG', 'ug', 'num')}{th('Current %', 'pg', 'num')}{th('Applied', 'applied')}{th('Round', 'stage')}<th>Progress</th><th>Notes</th></tr></thead>
+      <tbody>{pg.items.map(({ a, s }) => <tr key={a.id} className={`click ${sel.has(a.id) ? 'sel' : ''}`} onClick={() => setOpen(a.id)}>
+        {W && <td className="chk sc0" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label="Select" /></td>}
+        <td className="sc1" style={{ minWidth: 210 }}><div className="who"><b>{fullName(s)}</b><span>{s.regNo} · {s.course}</span></div></td>
+        <td className="small">{s.spec1 || '—'}{s.spec2 ? <span className="muted"> / {s.spec2}</span> : ''}</td>
+        <td className="num">{pct(s.ugPct)}</td><td className="num">{pct(s.pgPct)}</td>
+        <td className="nowrap small">{fmtShort(a.created)}<div className="xs muted">{a.source === 'student' ? 'self' : a.source === 'import' ? 'imported' : 'by team'}</div></td>
+        <td onClick={(e) => e.stopPropagation()}>{W ? <select className="select sm" style={{ width: 170 }} value={a.stage} onChange={(e) => setOne(a, e.target.value)} aria-label="Round">{stages.map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select> : <StageChip drive={d} stage={a.stage} />}</td>
+        <td><Rail drive={d} stage={a.stage} history={a.history} /></td>
+        <td className="small trunc" style={{ maxWidth: 180 }}>{[a.attendance, a.remarks].filter(Boolean).join(' · ') || <span className="muted">—</span>}</td>
+      </tr>)}</tbody></table></div>{pg.bar}</>
+      : <Empty title={apps.length ? 'Nobody in this view' : 'No candidates yet'} action={W && !apps.length && <button className="btn primary" onClick={() => setAdding(true)}><Icon n="plus" />Add candidates</button>}>{apps.length ? 'Pick another round.' : d.status === 'Open' ? 'Eligible students can apply from their portal. You can also add candidates yourself or import a Google Form response sheet.' : 'Publish this opportunity so eligible students can apply, or add candidates yourself.'}</Empty>}
+    </div>
+    {sel.size > 0 && <div className="bulkbar">
+      <b>{sel.size} selected</b>
+      <select className="select sm" value="" onChange={async (e) => { const v = e.target.value; if (v && await applyBulk(st, toast, sel.ids(), { stage: v }, `${sel.size} moved to ${v}`)) sel.clear(); }} aria-label="Move to round"><option value="">Move to round…</option>{stages.map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select>
+      <select className="select sm" value="" onChange={async (e) => { const v = e.target.value; if (v && await applyBulk(st, toast, sel.ids(), { attendance: v === '—' ? '' : v }, 'Attendance saved')) sel.clear(); }} aria-label="Attendance"><option value="">Attendance…</option><option>Present</option><option>Absent</option><option>—</option></select>
+      <button className="btn sm" onClick={() => setExp(sel.ids())}><Icon n="down" />Export</button>
+      <button className="btn sm" onClick={async () => { if (await confirm({ title: `Remove ${sel.size} candidates?`, body: 'Their applications for this opportunity are deleted. Students can apply again while it is open.', danger: true, ok: 'Remove' }) && await applyBulk(st, toast, sel.ids(), { remove: true }, 'Removed')) sel.clear(); }}><Icon n="trash" />Remove</button>
+      <button className="btn sm right" onClick={sel.clear}>Clear</button>
+    </div>}
+    {open && <CandidateModal d={d} app={apps.find((a) => a.id === open)} onClose={() => setOpen(null)} onStudent={(sid) => { setOpen(null); onStudent(sid); }} />}
+    {adding && <AddCandidates d={d} apps={apps} onClose={() => setAdding(false)} />}
+    {exp && <ExportModal d={d} apps={Array.isArray(exp) ? apps.filter((a) => exp.includes(a.id)) : list.map((r) => r.a)} onClose={() => setExp(false)} />}
+  </>;
+}
+
+function CandidateModal({ d, app, onClose, onStudent }) {
+  const st = useStore(); const toast = useToast();
+  const s = app && st.sById.get(app.studentId);
+  const [f, setF] = useState(() => ({ stage: app?.stage, note: '', attendance: app?.attendance || '', remarks: app?.remarks || '', feedback: app?.feedback || '', interviewAt: app?.interviewAt || '' }));
+  if (!app || !s) return null;
+  const save = async () => { try { const r = await patch(`apps/${app.id}`, { ...f, stage: f.stage !== app.stage ? f.stage : undefined }); st.merge('apps', [r.app]); st.replace('offers', r.offers); st.merge('students', r.students); toast('Saved'); onClose(); } catch (e) { toast(e.message, { bad: true }); } };
+  const W = st.canWrite;
+  return <Modal size="wide" title={fullName(s)} sub={`${s.regNo} · ${s.course}${s.spec1 ? ' · ' + s.spec1 : ''} · ${s.email || 'no email'} · ${s.mobile || 'no mobile'}`} onClose={onClose}
+    footer={<><button className="btn ghost" onClick={() => onStudent(s.id)}><Icon n="user" />Full profile</button>{s.resumeUrl && <a className="btn ghost" href={s.resumeUrl} target="_blank" rel="noreferrer"><Icon n="file" />Resume</a>}<span className="grow" /><button className="btn" onClick={onClose}>Close</button>{W && <button className="btn primary" onClick={save}>Save</button>}</>}>
+    <div className="grid2">
+      <div>
+        <h3 className="serif" style={{ fontSize: 15 }}>Selection progress</h3>
+        <Track drive={d} app={app} />
+        <p className="xs muted mt">Applied {fmtDT(app.created)} · {app.source === 'student' ? 'by the student' : app.source === 'import' ? 'imported' : 'added by the team'}</p>
+        {(app.history || []).length > 1 && <details><summary className="small" style={{ cursor: 'pointer' }}>Full history</summary>{app.history.map((h, i) => <div key={i} className="xs muted">{fmtDT(h.at)} — {h.stage}{h.note ? ` (${h.note})` : ''}{h.by ? ` · ${h.by}` : ''}</div>)}</details>}
+      </div>
+      <div className="col" style={{ gap: 12 }}>
+        <Field label="Round"><select className="select" value={f.stage} disabled={!W} onChange={(e) => setF({ ...f, stage: e.target.value })}>{stageList(d).map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select></Field>
+        {f.stage !== app.stage && <Field label="Note for this change (optional)"><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>}
+        <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <Field label="Attendance"><select className="select" value={f.attendance} disabled={!W} onChange={(e) => setF({ ...f, attendance: e.target.value })}><option value="">—</option><option>Present</option><option>Absent</option>{f.attendance && !['Present', 'Absent'].includes(f.attendance) && <option>{f.attendance}</option>}</select></Field>
+          <Field label="Interview slot"><input className="input" value={f.interviewAt} disabled={!W} onChange={(e) => setF({ ...f, interviewAt: e.target.value })} placeholder="e.g. Panel 2, 11:30" /></Field>
+        </div>
+        <Field label="Remarks (team only)"><input className="input" value={f.remarks} disabled={!W} onChange={(e) => setF({ ...f, remarks: e.target.value })} /></Field>
+        <Field label="Company feedback (team only)"><textarea className="textarea" value={f.feedback} disabled={!W} onChange={(e) => setF({ ...f, feedback: e.target.value })} /></Field>
+      </div>
+    </div>
+    {Object.keys(app.answers || {}).length > 0 && <><h3 className="serif mt" style={{ fontSize: 15 }}>Answers</h3><dl className="kv">{Object.entries(app.answers).map(([k, v]) => <Fragment key={k}><dt>{(d.questions || []).find((q) => q.id === k)?.label || k}</dt><dd>{String(v) || '—'}</dd></Fragment>)}</dl></>}
+  </Modal>;
+}
+
+/* ---------- add candidates with filters ---------- */
+function AddCandidates({ d, apps, onClose }) {
+  const st = useStore(); const toast = useToast();
+  const [useRules, setUseRules] = useState(true);
+  const [f, setF] = useState({ elig: {} });
+  const [q, setQ] = useState('');
+  const [as, setAs] = useState('Profile Submitted');
+  const sel = useSelection();
+  const taken = new Set(apps.map((a) => a.studentId));
+  const pool = st.students.filter((s) => !taken.has(s.id) && (!useRules || checkEligibility(s, d.eligibility, { offers: st.activeOfferCount(s.id), drive: d }).ok) && matches(s, { ...f, q }, { offers: st.activeOfferCount(s.id) }));
+  const go = async () => { try { const r = await post(`drives/${d.id}/applicants`, { studentIds: sel.ids(), stage: as }); st.merge('apps', r.added); st.replace('offers', r.offers); toast(`${r.added.length} candidates added`); onClose(); } catch (e) { toast(e.message, { bad: true }); } };
+  return <Modal size="xwide" title="Add candidates" sub="Pick students to put forward for this opportunity, e.g. when the company asks the placement cell for profiles directly." onClose={onClose}
+    footer={<><span className="small muted">Start as</span><select className="select" style={{ width: 200 }} value={as} onChange={(e) => setAs(e.target.value)}>{stageList(d).slice(0, 4).map((x) => <option key={x}>{x}</option>)}</select><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!sel.size} onClick={go}>Add {sel.size || ''} candidates</button></>}>
+    <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,.9fr) minmax(0,1.1fr)' }}>
+      <div>
+        <label className="check mb"><input type="checkbox" checked={useRules} onChange={(e) => setUseRules(e.target.checked)} />Only students who meet this opportunity’s eligibility</label>
+        {useRules && <div className="row wrap mb">{describeEligibility(d.eligibility).map((x) => <Chip key={x} tone="brand">{x}</Chip>)}</div>}
+        <details open={!useRules}><summary className="small" style={{ cursor: 'pointer', fontWeight: 600 }}>Extra filters</summary><div className="mt8"><EligibilityFields mode="filter" value={f.elig} batches={st.batchesAll} structure={st.settings.structure} onChange={(e) => setF({ ...f, elig: e })} /></div></details>
+      </div>
+      <div>
+        <div className="row mb8"><SearchBox value={q} onChange={setQ} placeholder="Search…" style={{ flex: 1 }} /><button className="btn sm" onClick={() => sel.setAll(pool.map((s) => s.id), true)}>Select all {pool.length}</button>{sel.size > 0 && <button className="btn sm ghost" onClick={sel.clear}>Clear</button>}</div>
+        <div className="card" style={{ maxHeight: 460, overflow: 'auto' }}>
+          {pool.slice(0, 500).map((s) => <label key={s.id} className="list-row check" style={{ padding: '8px 12px', display: 'flex' }}><input type="checkbox" checked={sel.has(s.id)} onChange={() => sel.toggle(s.id)} /><div className="grow"><b>{fullName(s)}</b> <span className="xs muted">{s.regNo}</span><div className="xs muted">{s.course} · {s.spec1 || '—'}{s.spec2 ? ' / ' + s.spec2 : ''} · UG {pct(s.ugPct)} · Current {pct(s.pgPct)}</div></div></label>)}
+          {!pool.length && <Empty title="Nobody to add">Everyone who matches is already a candidate.</Empty>}
+        </div>
+      </div>
+    </div>
+  </Modal>;
+}
+
+/* ---------- kanban board ---------- */
+function Board({ d, apps, onStudent }) {
+  const st = useStore(); const toast = useToast();
+  const [drag, setDrag] = useState(null);
+  const [over, setOver] = useState(null);
+  const cols = [...stageList(d).map((s) => ({ k: s, l: s, apps: apps.filter((a) => a.stage === s) })), { k: '__closed', l: 'Closed out', apps: apps.filter((a) => isClosed(a.stage)) }];
+  const drop = async (k) => {
+    setOver(null); const a = apps.find((x) => x.id === drag); setDrag(null);
+    if (!a || !st.canWrite || k === a.stage || (k === '__closed' && isClosed(a.stage))) return;
+    const to = k === '__closed' ? 'Rejected' : k;
+    try { const r = await patch(`apps/${a.id}`, { stage: to }); st.merge('apps', [r.app]); st.replace('offers', r.offers); st.merge('students', r.students); toast(`Moved to ${to}`); } catch (e) { toast(e.message, { bad: true }); }
+  };
+  return <>
+    <div style={{ display: 'grid', gridAutoFlow: 'column', gridAutoColumns: 'minmax(220px, 1fr)', gap: 10, overflowX: 'auto', paddingBottom: 8 }}>
+      {cols.map((c) => <div key={c.k} onDragOver={(e) => { e.preventDefault(); setOver(c.k); }} onDragLeave={() => setOver(null)} onDrop={() => drop(c.k)} style={{ background: over === c.k ? 'var(--brand-soft)' : 'var(--sunk)', borderRadius: 12, padding: 8, minHeight: 300 }}>
+        <div className="row" style={{ padding: '4px 4px 8px', fontWeight: 700, fontSize: 13 }}>{c.l}<span className="right muted tnum">{c.apps.length}</span></div>
+        <div className="col" style={{ gap: 6 }}>{c.apps.map((a) => { const s = st.sById.get(a.studentId); if (!s) return null; return <div key={a.id} draggable={st.canWrite} onDragStart={() => setDrag(a.id)} onClick={() => onStudent(s.id)} className="card" style={{ padding: '8px 10px', cursor: st.canWrite ? 'grab' : 'pointer' }}>
+          <b className="trunc" style={{ display: 'block' }}>{fullName(s)}</b><div className="xs muted trunc">{s.regNo} · {s.spec1 || s.course}</div>{c.k === '__closed' && <div className="mt8"><StageChip drive={d} stage={a.stage} /></div>}
+        </div>; })}</div>
+      </div>)}
+    </div>
+    {st.canWrite && <p className="xs muted">Drag a card to another round. Dropping on “Closed out” marks it Rejected; open the candidate to pick another outcome.</p>}
+  </>;
+}
+
+/* ---------- eligible but not applied ---------- */
+function EligibleList({ d, apps, onStudent }) {
+  const st = useStore(); const toast = useToast();
+  const [showNo, setShowNo] = useState(false);
+  const taken = new Set(apps.map((a) => a.studentId));
+  const all = st.students.map((s) => ({ s, r: checkEligibility(s, d.eligibility, { offers: st.activeOfferCount(s.id), drive: d }) }));
+  const ok = all.filter((x) => x.r.ok && !taken.has(x.s.id));
+  const no = all.filter((x) => !x.r.ok && !taken.has(x.s.id));
+  const list = showNo ? no : ok;
+  const exp = () => downloadXlsx(`${d.companyName}-eligible-not-applied.xlsx`, [{ name: 'Eligible not applied', rows: [['Name', 'Register no.', 'Programme', 'Specialisation', 'Email', 'Mobile'], ...ok.map(({ s }) => [fullName(s), s.regNo, s.course, [s.spec1, s.spec2].filter(Boolean).join(' / '), s.email, s.mobile])] }]);
+  return <>
+    <div className="toolbar"><Seg value={showNo ? 'no' : 'ok'} onChange={(v) => setShowNo(v === 'no')} items={[{ k: 'ok', l: 'Eligible, not applied', n: ok.length }, { k: 'no', l: 'Not eligible', n: no.length }]} /><span className="grow" />{!showNo && <><button className="btn" onClick={exp}><Icon n="down" />Export list</button>{st.canWrite && ok.length > 0 && <button className="btn" onClick={async () => { if (!(await confirm({ title: `Add all ${ok.length} as candidates?`, body: 'Use this when the company wants every eligible profile. They start at “Profile Submitted”.', ok: 'Add all' }))) return; try { const r = await post(`drives/${d.id}/applicants`, { studentIds: ok.map((x) => x.s.id), stage: 'Profile Submitted' }); st.merge('apps', r.added); toast(`${r.added.length} added`); } catch (e) { toast(e.message, { bad: true }); } }}>Add all as candidates</button>}</>}</div>
+    {!showNo && d.status === 'Open' && ok.length > 0 && <div className="note mb">These students can apply now but haven’t. Export the list to remind them on your WhatsApp group or by mail.</div>}
+    <div className="card">{list.length ? <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Student</th><th>Specialisation</th><th className="num">UG</th><th className="num">Current %</th><th>{showNo ? 'Reason' : 'Contact'}</th></tr></thead><tbody>
+      {list.slice(0, 400).map(({ s, r }) => <tr key={s.id} className="click" onClick={() => onStudent(s.id)}><td><div className="who"><b>{fullName(s)}</b><span>{s.regNo} · {s.course}</span></div></td><td className="small">{s.spec1 || '—'}{s.spec2 ? ' / ' + s.spec2 : ''}</td><td className="num">{pct(s.ugPct)}</td><td className="num">{pct(s.pgPct)}</td><td className="small">{showNo ? r.reasons.join('; ') : `${s.mobile || ''} ${s.email || ''}`}</td></tr>)}
+    </tbody></table></div> : <Empty title={showNo ? 'Everyone is eligible' : 'Nobody left'}>{showNo ? '' : 'Every eligible student has applied or been added.'}</Empty>}</div>
+  </>;
+}
+
+/* ---------- round results ---------- */
+function matchLines(text, students) {
+  const byReg = new Map(students.map((s) => [normReg(s.regNo), s]));
+  const byEmail = new Map(students.map((s) => [normEmail(s.email), s]).filter(([k]) => k));
+  const byMob = new Map(students.map((s) => [last10(s.mobile), s]).filter(([k]) => k.length === 10));
+  const byName = new Map(students.map((s) => [fullName(s).toLowerCase().replace(/[^a-z]/g, ''), s]));
+  const out = [], miss = [];
+  for (const raw of String(text).split(/\n/)) {
+    const line = raw.trim(); if (!line) continue;
+    const toks = line.split(/[\t,;|]+/).map((t) => t.trim()).filter(Boolean);
+    let s = null;
+    for (const t of toks) { s = byReg.get(normReg(t)) || byEmail.get(normEmail(t)) || (last10(t).length === 10 ? byMob.get(last10(t)) : null); if (s) break; }
+    if (!s) for (const t of toks) { s = byName.get(t.toLowerCase().replace(/[^a-z]/g, '')); if (s) break; }
+    if (s) out.push(s); else miss.push(line);
+  }
+  return { found: [...new Map(out.map((s) => [s.id, s])).values()], miss };
+}
+function RoundResults({ d, apps, onDone }) {
+  const st = useStore(); const toast = useToast();
+  const stages = stageList(d);
+  const [text, setText] = useState('');
+  const [to, setTo] = useState(stages[2] || stages[1]);
+  const [from, setFrom] = useState('');
+  const [rest, setRest] = useState('');
+  const [busy, setBusy] = useState(false);
+  const { found, miss } = useMemo(() => matchLines(text, st.students), [text, st.students]);
+  const appBy = new Map(apps.map((a) => [a.studentId, a]));
+  const inDrive = found.filter((s) => appBy.has(s.id));
+  const notInDrive = found.filter((s) => !appBy.has(s.id));
+  const restApps = from ? apps.filter((a) => a.stage === from && !found.some((s) => s.id === a.studentId)) : [];
+  const onFile = async (e) => { const f = e.target.files[0]; if (!f) return; const sh = await readAny(f); setText(sh.flatMap((x) => x.rows.map((r) => r.filter((c) => c !== '').join('\t'))).join('\n')); };
+  const run = async () => {
+    setBusy(true);
+    try {
+      if (notInDrive.length) { const r = await post(`drives/${d.id}/applicants`, { studentIds: notInDrive.map((s) => s.id), stage: to }); st.merge('apps', r.added); }
+      const ids = inDrive.map((s) => appBy.get(s.id).id);
+      if (ids.length) await applyBulk(st, toast, ids, { stage: to, note: 'round result' }, `${ids.length} moved to ${to}`);
+      if (rest && restApps.length) await applyBulk(st, toast, restApps.map((a) => a.id), { stage: rest, note: `not in ${to} list` }, `${restApps.length} marked ${rest}`);
+      await st.reload();
+      onDone();
+    } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
+  };
+  return <div className="grid2">
+    <div className="card pad">
+      <h3>Paste the company’s list</h3>
+      <p className="small muted" style={{ marginTop: -6 }}>One student per line. Register numbers, emails, mobile numbers or exact names all work — copy straight from the company’s Excel or email.</p>
+      <textarea className="textarea tnum" style={{ minHeight: 260 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={'REG2025014\nREG2025027\nstudent.name@gmail.com\n9876543210'} />
+      <div className="row mt8"><span className="small muted">or upload the list:</span><input type="file" accept=".xlsx,.xls,.csv" onChange={onFile} /></div>
+    </div>
+    <div className="col" style={{ gap: 14 }}>
+      <div className="card pad">
+        <Field label="Move these students to"><select className="select" value={to} onChange={(e) => setTo(e.target.value)}>{stages.map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select></Field>
+        <div className="row wrap mt8"><Chip tone="ok">{inDrive.length} candidates matched</Chip>{notInDrive.length > 0 && <Chip tone="info">{notInDrive.length} not yet candidates — will be added</Chip>}{miss.length > 0 && <Chip tone="bad">{miss.length} not found</Chip>}</div>
+        {miss.length > 0 && <details className="mt8"><summary className="small" style={{ cursor: 'pointer' }}>Lines not matched</summary>{miss.map((m, i) => <div key={i} className="xs muted">{m}</div>)}</details>}
+      </div>
+      <div className="card pad">
+        <h3>Everyone else</h3>
+        <div className="form-grid" style={{ gridTemplateColumns: '1fr 1fr' }}>
+          <Field label="Candidates still at"><select className="select" value={from} onChange={(e) => setFrom(e.target.value)}><option value="">— leave them —</option>{stages.map((x) => <option key={x}>{x}</option>)}</select></Field>
+          <Field label="Mark them as"><select className="select" value={rest} disabled={!from} onChange={(e) => setRest(e.target.value)}><option value="">— no change —</option>{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</select></Field>
+        </div>
+        {from && rest && <p className="small muted">{restApps.length} candidates at “{from}” who are not on the list become “{rest}”.</p>}
+      </div>
+      <button className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy || !found.length} onClick={run}>{busy ? 'Updating…' : `Update ${found.length} candidates`}</button>
+    </div>
+  </div>;
+}
+
+/* ---------- import Google Form responses ---------- */
+const STAGE_RE = /^(status|stage|result|round|selection status)$/i;
+function ImportResponses({ d, onDone }) {
+  const st = useStore(); const toast = useToast();
+  const [sheet, setSheet] = useState(null);
+  const [create, setCreate] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState(null);
+  const onFile = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const sheets = await readAny(f);
+    const best = sheets.map((s) => { const h = headerIndex(s.rows); return { ...s, h, n: Object.keys(mapHeaders(s.rows[h] || []).map).length }; }).sort((a, b) => b.n - a.n)[0];
+    setSheet({ ...best, all: sheets, file: f.name }); setRes(null);
+  };
+  const parsed = useMemo(() => {
+    if (!sheet) return [];
+    const head = sheet.rows[sheet.h] || [];
+    const { map } = mapHeaders(head);
+    const colOf = {}; head.forEach((h, i) => { if (map[h]) colOf[i] = map[h]; });
+    return sheet.rows.slice(sheet.h + 1).map((r, i) => {
+      const profile = {}; const answers = {}; let stage = '', attendance = '', remarks = '', name = '', appliedAt = '';
+      head.forEach((h, c) => {
+        const v = r[c]; if (v === '' || v == null) return;
+        const hs = String(h).trim();
+        if (/^timestamp$/i.test(hs)) { const t = v instanceof Date ? v : new Date(v); if (!isNaN(t)) appliedAt = t.toISOString(); return; }
+        if (STAGE_RE.test(hs)) { stage = String(v); return; }
+        if (/attendance/i.test(hs)) { attendance = String(v); return; }
+        if (/remark/i.test(hs)) { remarks = String(v); return; }
+        const k = colOf[c];
+        if (k === '__name') { name = titleCase(v); Object.assign(profile, splitName(name)); return; }
+        if (k) { profile[k] = v instanceof Date ? v.toISOString().slice(0, 10) : v; if (!['regNo', 'email', 'mobile'].includes(k)) answers[hs] = v instanceof Date ? v.toISOString().slice(0, 10) : String(v); return; }
+        if (!/^(s\.? ?no|sl\.? ?no)$/i.test(hs)) answers[hs] = v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
+      });
+      return { row: sheet.h + i + 2, regNo: profile.regNo, email: profile.email, mobile: profile.mobile, name, profile, answers, stage, attendance, remarks, appliedAt };
+    }).filter((x) => x.regNo || x.email || x.mobile);
+  }, [sheet]);
+  const run = async () => {
+    setBusy(true);
+    try {
+      const r = { added: [], updated: [], notFound: [], createdStudents: [] };
+      for (let i = 0; i < parsed.length; i += 200) {
+        const x = await post(`drives/${d.id}/applicants`, { rows: parsed.slice(i, i + 200), createMissing: create });
+        r.added.push(...x.added); r.updated.push(...x.updated); r.notFound.push(...x.notFound); r.createdStudents.push(...x.createdStudents);
+        st.merge('apps', [...x.added, ...x.updated]); st.replace('offers', x.offers); st.merge('students', x.students);
+      }
+      setRes(r); toast(`${r.added.length} added, ${r.updated.length} updated`);
+    } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
+  };
+  if (res) return <div className="card pad">
+    <h3>Import finished</h3>
+    <p>{res.added.length} new candidates, {res.updated.length} updated{res.createdStudents.length ? `, ${res.createdStudents.length} new students created (not in the master data; check them in Students)` : ''}.</p>
+    {res.notFound.length > 0 && <><div className="note warn">{res.notFound.length} rows could not be matched to a student:</div><div className="mt8" style={{ maxHeight: 240, overflow: 'auto' }}>{res.notFound.map((x, i) => <div key={i} className="small">Row {x.row}: {x.name || '—'} {x.regNo} {x.email}</div>)}</div></>}
+    <button className="btn primary mt" onClick={onDone}>See candidates</button>
+  </div>;
+  return <div className="card pad">
+    <h3>Import a Google Form response sheet</h3>
+    <p className="small muted" style={{ marginTop: -6, maxWidth: '75ch' }}>For drives you ran through a Google Form. Each row is matched to a student by register number, then email, then mobile. Extra columns (preferred role, relocation, etc.) are kept as the candidate’s answers. A column named Status, Stage or Result moves them to that round.</p>
+    <input type="file" accept=".xlsx,.xls,.csv,.json" onChange={onFile} />
+    {sheet && <>
+      <div className="row wrap mt"><Chip tone="info">{sheet.file} → “{sheet.name}”</Chip><Chip>{parsed.length} responses</Chip><Chip tone="ok">{parsed.filter((p) => st.students.some((s) => normReg(s.regNo) === normReg(p.regNo) || (p.email && normEmail(s.email) === normEmail(p.email)))).length} match the master data</Chip></div>
+      {sheet.all.length > 1 && <Field label="Sheet" style={{ maxWidth: 320, marginTop: 10 }}><select className="select" value={sheet.name} onChange={(e) => { const s = sheet.all.find((x) => x.name === e.target.value); const h = headerIndex(s.rows); setSheet({ ...sheet, ...s, h }); }}>{sheet.all.map((s) => <option key={s.name}>{s.name}</option>)}</select></Field>}
+      <label className="check mt"><input type="checkbox" checked={create} onChange={(e) => setCreate(e.target.checked)} />Create a student record for register numbers not in the master data</label>
+      <div><button className="btn primary mt" disabled={busy || !parsed.length} onClick={run}>{busy ? 'Importing…' : `Import ${parsed.length} responses`}</button></div>
+    </>}
+  </div>;
+}
+
+/* ---------- export for company ---------- */
+const EXP_DEFAULT = ['regNo', 'firstName', 'lastName', 'gender', 'dob', 'email', 'mobile', 'course', 'spec1', 'spec2', 'tenthPct', 'twelfthPct', 'ugCourse', 'ugPct', 'pgPct', 'city', 'state', 'languages', 'resumeUrl'];
+function ExportModal({ d, apps, onClose }) {
+  const st = useStore();
+  const [cols, setCols] = useState(EXP_DEFAULT);
+  const [withStage, setWithStage] = useState(true);
+  const [withAns, setWithAns] = useState(true);
+  const qs = d.questions || [];
+  const ansKeys = [...new Set(apps.flatMap((a) => Object.keys(a.answers || {})))];
+  const fname = `${d.companyName.replace(/[^\w]+/g, '-')}-${(d.role || '').replace(/[^\w]+/g, '-')}-candidates-${todayISO()}`;
+  const go = () => {
+    const head = ['S. No', ...cols.map((k) => FIELD[k].label), ...(withAns ? ansKeys.map((k) => qs.find((q) => q.id === k)?.label || k) : []), ...(withStage ? ['Round', 'Attendance', 'Applied on'] : [])];
+    const rows = apps.map((a, i) => { const s = st.sById.get(a.studentId) || {}; return [i + 1, ...cols.map((k) => s[k] ?? ''), ...(withAns ? ansKeys.map((k) => a.answers?.[k] ?? '') : []), ...(withStage ? [a.stage, a.attendance || '', String(a.created || '').slice(0, 10)] : [])]; });
+    downloadXlsx(`${fname}.xlsx`, [{ name: 'Candidates', rows: [head, ...rows] }]);
+    onClose();
+  };
+  const goJson = () => {
+    downloadJson(`${fname}.json`, { opportunity: { company: d.companyName, role: d.role, type: d.type, ctc: d.ctc, driveDate: d.driveDate, rounds: stageList(d) }, exportedAt: new Date().toISOString(), candidates: apps.map((a) => { const s = st.sById.get(a.studentId) || {}; return { ...Object.fromEntries(cols.map((k) => [k, s[k] ?? ''])), ...(withAns ? { answers: Object.fromEntries(Object.entries(a.answers || {}).map(([k, v]) => [qs.find((q) => q.id === k)?.label || k, v])) } : {}), ...(withStage ? { round: a.stage, attendance: a.attendance || '', appliedOn: String(a.created || '').slice(0, 10), history: (a.history || []).map((h) => ({ round: h.stage, at: h.at })) } : {}) }; }) });
+    onClose();
+  };
+  return <Modal size="wide" title={`Export ${apps.length} candidates`} sub="Choose the columns the company asked for. Private ID numbers are never included." onClose={onClose} footer={<><button className="btn" onClick={() => setCols(EXP_DEFAULT)}>Default columns</button><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn" onClick={goJson}>Download JSON</button><button className="btn primary" onClick={go}><Icon n="down" />Download Excel</button></>}>
+    <div className="form-grid">{FIELDS.filter((f) => !f.sensitive).map((f) => <label key={f.key} className="check small"><input type="checkbox" checked={cols.includes(f.key)} onChange={(e) => setCols(e.target.checked ? FIELDS.map((x) => x.key).filter((k) => k === f.key || cols.includes(k)) : cols.filter((k) => k !== f.key))} />{f.label}</label>)}</div>
+    <div className="row wrap mt"><label className="check"><input type="checkbox" checked={withAns} onChange={(e) => setWithAns(e.target.checked)} />Answers to this opportunity’s questions</label><label className="check"><input type="checkbox" checked={withStage} onChange={(e) => setWithStage(e.target.checked)} />Round, attendance and applied date</label></div>
+  </Modal>;
+}
+
+/* ---------- details ---------- */
+function About({ d }) {
+  const st = useStore(); const toast = useToast();
+  const [rounds, setRounds] = useState(d.rounds || {});
+  const dirty = JSON.stringify(rounds) !== JSON.stringify(d.rounds || {});
+  const save = async () => { try { const r = await patch(`drives/${d.id}`, { rounds }); st.merge('drives', [r.drive]); toast('Schedule saved'); } catch (e) { toast(e.message, { bad: true }); } };
+  return <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,1.4fr) minmax(0,.9fr)' }}>
+    <div className="col" style={{ gap: 16 }}>
+      <div className="card pad"><JDView d={d} company={st.companyOf(d)} /></div>
+      <div className="card pad"><h3>Eligibility</h3><div className="row wrap">{describeEligibility(d.eligibility).map((x) => <Chip key={x} tone="brand">{x}</Chip>)}</div>
+        {(d.questions || []).length > 0 && <><h3 className="mt">Questions asked</h3>{d.questions.map((q) => <div key={q.id} className="small">• {q.label}{q.required ? '' : ' (optional)'}</div>)}</>}</div>
+    </div>
+    <div className="col" style={{ gap: 16 }}>
+      <div className="card pad"><h3>Round schedule</h3><p className="small muted" style={{ marginTop: -6 }}>Students see these on their application timeline.</p>
+        {stageList(d).map((s) => <div key={s} className="row mb8"><span className="small" style={{ width: 150 }}>{s}</span><input className="input sm" style={{ width: 150 }} value={rounds[s]?.date || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), date: e.target.value } })} placeholder="Date / time" /><input className="input sm grow" value={rounds[s]?.venue || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), venue: e.target.value } })} placeholder="Venue / link" /></div>)}
+        {st.canWrite && <button className="btn primary sm" disabled={!dirty} onClick={save}>Save schedule</button>}
+      </div>
+      <div className="card pad"><h3>Company contact</h3><dl className="kv"><dt>HR</dt><dd>{d.hrName || '—'}</dd><dt>Email</dt><dd>{d.hrEmail || '—'}</dd><dt>Phone</dt><dd>{d.hrPhone || '—'}</dd><dt>Bond</dt><dd>{d.bond || '—'}</dd><dt>Openings</dt><dd>{d.openings || '—'}</dd><dt>Received</dt><dd>{fmtDate(d.received)}</dd><dt>Published</dt><dd>{fmtDT(d.publishedAt)}</dd></dl>
+        {d.internalNotes && <><h3 className="mt">Internal notes</h3><div className="prose small">{d.internalNotes}</div></>}</div>
+    </div>
+  </div>;
+}
