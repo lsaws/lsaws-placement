@@ -3,7 +3,7 @@ import { NavLink, Routes, Route, Navigate, useLocation, useNavigate } from 'reac
 import { createPortal } from 'react-dom';
 import { loadAll } from '../lib/loadAll.js';
 import { useAuth, applyBrand } from '../main.jsx';
-import { Icon, Spinner, Modal, BrandMark, CompanyLogo, useToast } from '../ui.jsx';
+import { Icon, Spinner, Modal, BrandMark, CompanyLogo, useToast, Clock } from '../ui.jsx';
 import { initials } from '../lib/format.js';
 import { ACTIVE_OFFER } from '../../shared/stages.js';
 import { fullName } from '../../shared/fields.js';
@@ -25,6 +25,7 @@ import Schedule from './Schedule.jsx';
 import DataHealth from './DataHealth.jsx';
 import StudentDrawer from './StudentDrawer.jsx';
 import { APP_VERSION } from '../version.js';
+import Profile from './Profile.jsx';
 
 const Store = createContext(null);
 export const useStore = () => useContext(Store);
@@ -126,15 +127,18 @@ export default function StaffApp() {
     <div className={`shell ${collapsed ? 'collapsed' : ''}`}>
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside className={`side ${navOpen ? 'open' : ''}`} aria-label="Main navigation">
-        <div className="brandbar"><BrandMark settings={s} /><div className="grow"><b>{s.shortName} Placement</b><span>{scope === '__all' ? 'All batches' : `Batch ${derived.scopeBatch || s.currentBatch || '—'}`}</span></div></div>
+        <div className="brandbar"><BrandMark settings={s} /><div className="grow" title={s.portalName}><b>{s.shortName}</b><span>{(s.portalName || '').replace(new RegExp('^' + (s.shortName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*'), '') || s.unit}</span></div></div>
         <button className="collapse-btn" onClick={toggleSide} title={collapsed ? 'Expand sidebar ( [ )' : 'Collapse sidebar ( [ )'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><Icon n={collapsed ? 'arrowR' : 'arrowL'} size={14} /></button>
         <div className="side-scroll">
           <button className="side-search" onClick={() => setPalette(true)} title="Search (Ctrl+K)"><Icon n="search" size={15} /><span className="lbl">Search</span><span className="kbd right lbl">Ctrl K</span></button>
           <nav className="nav">{nav.map((n, i) => n.grp ? <div className="grp" key={i}>{n.grp}</div> : <NavLink key={n.to} to={`/staff/${n.to}`} title={collapsed ? n.l : undefined}><Icon n={n.i} /><span className="lbl">{n.l}</span>{n.n ? <span className="n">{n.n}</span> : null}</NavLink>)}</nav>
         </div>
         <div className="side-foot">
-          <div className="who"><span className="avatar" title={user.email}>{initials(user.name || user.email)}</span><div className="grow" style={{ minWidth: 0 }}><div className="trunc" style={{ fontWeight: 600 }}>{user.name || user.email}</div><div className="xs muted">{{ admin: 'Placement head', officer: 'Placement team', viewer: 'View only' }[user.role]}</div></div></div>
-          <div className="row mt8"><button className="btn sm" onClick={() => setPw(true)}><Icon n="key" />Password</button><button className="btn sm ghost" onClick={signOut}><Icon n="out" />Sign out</button></div>
+          <NavLink to="/staff/profile" className={({ isActive }) => `who me-chip${isActive ? ' active' : ''}`} title="My profile: details, theme, password and sign out">
+            <span className="avatar">{initials(user.name || user.email)}</span>
+            <div className="grow lbl" style={{ minWidth: 0 }}><div className="trunc" style={{ fontWeight: 600 }}>{user.name || user.email}</div><div className="xs muted trunc">{(d.team || []).find((t) => t.email === user.email)?.designation || { admin: 'Placement head', officer: 'Placement team', viewer: 'View only' }[user.role]}</div></div>
+            <Icon n="arrowR" size={14} />
+          </NavLink>
           <div className="builtby">Built by LSAWS · v{APP_VERSION} · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
         </div>
       </aside>
@@ -142,6 +146,7 @@ export default function StaffApp() {
         <header className="appbar">
           <button className="btn icon ghost only-mobile" onClick={() => setNavOpen(true)} aria-label="Open menu"><Icon n="menu" /></button>
           <Crumbs />
+          <Clock />
           <select className="select scope-sel" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Batch">
             <option value="__current">Batch {s.currentBatch || '—'} (current)</option>
             {derived.batchesAll.filter((b) => b !== s.currentBatch).map((b) => <option key={b} value={b}>Batch {b}</option>)}
@@ -164,6 +169,7 @@ export default function StaffApp() {
             <Route path="data-quality" element={<DataHealth />} />
             <Route path="structure" element={<Structure />} />
             {derived.isAdmin && <Route path="team" element={<Team />} />}
+            <Route path="profile" element={<Profile />} />
             <Route path="settings" element={<Settings onBrand={(st) => setCfg({ ...cfg, settings: { ...cfg.settings, ...st } })} />} />
             <Route path="*" element={<Navigate to="/staff/dashboard" replace />} />
           </Routes>
@@ -200,7 +206,7 @@ function Palette({ onClose, onStudent }) {
   </div>, document.body);
 }
 
-const SECTION = { dashboard: 'Overview', students: 'Students', opportunities: 'Opportunities', schedule: 'Schedule', offers: 'Offers', companies: 'Companies', reports: 'Reports', requests: 'Correction requests', notices: 'Notices', 'data-quality': 'Data quality', structure: 'Batches & programmes', team: 'Team & access', settings: 'Settings & data' };
+const SECTION = { profile: 'My profile', dashboard: 'Overview', students: 'Students', opportunities: 'Opportunities', schedule: 'Schedule', offers: 'Offers', companies: 'Companies', reports: 'Reports', requests: 'Correction requests', notices: 'Notices', 'data-quality': 'Data quality', structure: 'Batches & programmes', team: 'Team & access', settings: 'Settings & data' };
 // Breadcrumb in the top bar, from the URL
 function Crumbs() {
   const st = useStore(); const loc = useLocation();

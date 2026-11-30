@@ -15,6 +15,7 @@ export const DEFAULT_SETTINGS = (env = {}) => {
     orgName: String(env.ORG_NAME || 'Your College').trim().slice(0, 120),
     shortName: String(env.ORG_SHORT || 'College').trim().slice(0, 20),
     unit: String(env.ORG_UNIT || 'Placement Cell').trim().slice(0, 60),
+    portalName: String(env.PORTAL_NAME || `${String(env.ORG_SHORT || 'College').trim()} Placement Management Portal`).trim().slice(0, 80),
     accent: (() => { const c = String(env.BRAND_COLOR || '').trim().replace(/^#?/, '#'); return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toUpperCase() : '#1F4E79'; })(),
     logo: httpsOrEmpty(env.LOGO_URL),
     icon: httpsOrEmpty(env.ICON_URL),
@@ -47,7 +48,7 @@ export async function getSettings(env) {
 export async function putSettings(env, s) {
   await env.DB.prepare('INSERT INTO kv(k,v,updated) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v,updated=excluded.updated').bind('settings', JSON.stringify(s), now()).run();
 }
-export const publicSettings = (s) => ({ orgName: s.orgName, shortName: s.shortName, unit: s.unit, accent: s.accent, logo: s.logo, icon: s.icon, loginImage: s.loginImage, address: s.address, website: s.website, contactEmail: s.contactEmail, sourceUrl: s.sourceUrl });
+export const publicSettings = (s) => ({ orgName: s.orgName, portalName: s.portalName, shortName: s.shortName, unit: s.unit, accent: s.accent, logo: s.logo, icon: s.icon, loginImage: s.loginImage, address: s.address, website: s.website, contactEmail: s.contactEmail, sourceUrl: s.sourceUrl });
 
 /* ---------- generic table access ---------- */
 export async function all(env, table) {
@@ -118,11 +119,13 @@ export function maskSensitive(s) {
 
 /* ---------- drives ---------- */
 import { cleanRoles, roleById } from '../../shared/roles.js';
+import { normDeadline } from '../../shared/time.js';
 export function cleanDrive(b, base = {}) {
   const d = { ...base };
   const str = (k, max = 300) => { if (k in b) d[k] = String(b[k] ?? '').slice(0, max); };
   ['title', 'role', 'location', 'workMode', 'ctc', 'ctcText', 'stipend', 'bond', 'deadline', 'driveDate', 'venue', 'mode', 'type', 'status', 'companyId', 'companyName', 'hrName', 'hrEmail', 'hrPhone', 'jdLink', 'openings', 'received'].forEach((k) => str(k));
   str('description', 12000); str('process', 4000); str('remarks', 2000); str('internalNotes', 4000);
+  if ('deadline' in b) d.deadline = normDeadline(b.deadline); // 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:mm', IST
   if ('jd' in b && b.jd && typeof b.jd === 'object') {
     const j = {};
     for (const k of ['about', 'overview', 'responsibilities', 'requirements', 'perks', 'timings', 'documents', 'reporting', 'education', 'experience']) j[k] = String(b.jd[k] ?? '').slice(0, 8000);

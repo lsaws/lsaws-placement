@@ -46,7 +46,8 @@ export default function Login() {
     <section className={`auth-art ${s.loginImage ? 'photo' : ''}`} style={s.loginImage ? { backgroundImage: `url("${s.loginImage}")` } : undefined}>
       <div>
         <Img src={s.logo} alt={s.orgName} style={{ height: 64, maxWidth: 280, objectFit: 'contain', background: '#fff', borderRadius: 10, padding: '8px 12px' }} fallback={<div className="row" style={{ gap: 12 }}><span className="mark light" style={{ width: 44, height: 44 }}><span className="mark-txt">{(s.shortName || 'PC').slice(0, 4)}</span></span><b style={{ font: '600 17px var(--serif)' }}>{s.orgName}</b></div>} />
-        <div style={{ opacity: .9, fontSize: 14, marginTop: 10 }}>{s.unit}</div>
+        <div style={{ fontSize: 17, fontWeight: 700, marginTop: 14, letterSpacing: '-.01em' }}>{s.portalName || `${s.shortName} ${s.unit}`}</div>
+        <div style={{ opacity: .85, fontSize: 13, marginTop: 2 }}>{s.orgName} · {s.unit}</div>
       </div>
       <div>
         <h1>Every opportunity, every round, one record.</h1>

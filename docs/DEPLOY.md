@@ -42,6 +42,7 @@ Pages project → **Settings**.
 | `NODE_VERSION` | Text | `22` | Build setting. |
 | `ORG_NAME` | Text | `Sri Example Institute of Management` | Full college name. |
 | `ORG_SHORT` | Text | `SEIM` | Short name for the sidebar and browser tab. |
+| `PORTAL_NAME` | Text | `SEIM Placement Management Portal` | Optional. Browser tab, sign-in page and emails. Defaults to "<ORG_SHORT> Placement Management Portal". |
 | `ORG_UNIT` | Text | `Training & Placement Cell` | Optional. Defaults to "Placement Cell". |
 | `BRAND_COLOR` | Text | `#0B6E4F` (or `0B6E4F`) | Optional. Buttons and sign-in panel. |
 | `CURRENT_BATCH` | Text | `2025-27` | Optional. Starting batch. |

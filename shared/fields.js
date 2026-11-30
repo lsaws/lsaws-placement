@@ -168,7 +168,7 @@ export function normYesNo(v) {
 
 export function normDate(v) {
   if (v === null || v === undefined || v === '') return '';
-  if (v instanceof Date && !isNaN(v)) return v.toISOString().slice(0, 10);
+  if (v instanceof Date && !isNaN(v)) { const r = new Date(v.getTime() + 30000); return `${r.getFullYear()}-${String(r.getMonth() + 1).padStart(2, '0')}-${String(r.getDate()).padStart(2, '0')}`; } // local calendar day = what the cell showed
   const t = String(v).trim();
   if (/^\d{4}-\d{2}-\d{2}/.test(t)) return t.slice(0, 10);
   if (/^\d{5}$/.test(t)) { const d = new Date(Date.UTC(1899, 11, 30) + +t * 86400000); return d.toISOString().slice(0, 10); }

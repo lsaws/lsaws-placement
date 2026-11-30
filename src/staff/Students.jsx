@@ -94,7 +94,7 @@ export default function Students() {
       {depts.length > 1 && <select className="select" style={{ width: 'auto' }} value={dept} onChange={(e) => { setDept(e.target.value); pg.reset(); }} aria-label="Department"><option value="">All departments</option>{depts.map((p) => <option key={p}>{p}</option>)}</select>}
       <button className={`btn ${fCount ? 'primary' : 'dashed'}`} onClick={() => setShowF(true)}><Icon n={fCount ? 'filter' : 'plus'} />{fCount ? `Filters (${fCount})` : 'Marks, major, profile…'}</button>
       {(fCount > 0 || prog || q || status) && <button className="btn ghost" onClick={() => { setF({}); setProg(''); setDept(''); setQ(''); setStatus(''); }}>Clear</button>}
-      <SortMenu sort={sort} onChange={setSort} options={[{ k: 'name', dir: 'asc', l: 'Name A–Z' }, { k: 'added', dir: 'desc', l: 'Newest added' }, { k: 'regNo', dir: 'asc', l: 'Register number' }, { k: 'ugPct', dir: 'desc', l: 'Highest UG %' }, { k: 'pgPct', dir: 'desc', l: 'Highest PG %' }, { k: 'apps', dir: 'desc', l: 'Most applications' }]} />
+      <SortMenu sort={sort} onChange={setSort} options={[{ k: 'name', dir: 'asc', l: 'Name A–Z' }, { k: 'added', dir: 'desc', l: 'Newest added' }, { k: 'regNo', dir: 'asc', l: 'Register number' }, { k: 'ugPct', dir: 'desc', l: 'Highest UG %' }, { k: 'pgPct', dir: 'desc', l: 'Highest current %' }, { k: 'apps', dir: 'desc', l: 'Most applications' }]} />
       <button className="btn ghost right" onClick={() => setShowCols(true)}><Icon n="columns" />Columns</button>
     </div>
     <div className="row wrap mb8">

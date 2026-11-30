@@ -1,5 +1,6 @@
 import { Field, RichText, TagInput, Markdown, Chip, CompanyLogo } from '../ui.jsx';
 import { fmtDate, lpa } from '../lib/format.js';
+import { fmtDeadline } from '../../shared/time.js';
 
 export const JD_SECTIONS = [
   { k: 'about', l: 'About the company', ph: 'Who they are, what they do, size, notable clients…', rows: 4 },
@@ -36,7 +37,7 @@ export function JDFacts({ d }) {
     ['Location', [d.location, d.workMode].filter(Boolean).join(' · ') || '—'],
     ['Type', d.type || '—'],
     ['Openings', d.openings || '—'],
-    ['Apply by', d.deadline ? fmtDate(d.deadline) : '—'],
+    ['Apply by', d.deadline ? `${fmtDeadline(d.deadline)} IST` : '—'],
     ['Drive date', d.driveDate ? fmtDate(d.driveDate) : '—'],
   ];
   if (d.bond) f.push(['Bond', d.bond]);

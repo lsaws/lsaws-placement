@@ -2,6 +2,8 @@ import { StrictMode, createContext, useContext, useEffect, useState, useCallback
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import './styles.css';
+import { applyTheme } from './lib/theme.js';
+applyTheme();
 import { get, post } from './lib/api.js';
 import { ToastProvider, ConfirmHost, Spinner } from './ui.jsx';
 import Login, { ChangePassword } from './auth/Login.jsx';
@@ -15,7 +17,7 @@ export const useAuth = () => useContext(AuthCtx);
 export function applyBrand(s) {
   if (!s) return;
   if (s.accent) document.documentElement.style.setProperty('--brand', s.accent);
-  document.title = `${s.shortName || 'Placement'} ${s.unit || 'Placement Cell'}`;
+  document.title = s.portalName || `${s.shortName || 'Placement'} ${s.unit || 'Placement Cell'}`;
   const ico = s.icon || s.logo;
   if (ico) { let l = document.querySelector('link[rel="icon"]'); if (!l) { l = document.createElement('link'); l.rel = 'icon'; document.head.appendChild(l); } if (l.href !== ico) { l.removeAttribute('type'); l.href = ico; } }
   const m = document.querySelector('meta[name="theme-color"]'); if (m && s.accent) m.content = s.accent;

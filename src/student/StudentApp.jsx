@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { NavLink, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
 import { get, post, patch, api } from '../lib/api.js';
 import { useAuth, applyBrand } from '../main.jsx';
-import { Icon, Spinner, Chip, Empty, Modal, Field, Seg, Track, StageChip, BrandMark, CompanyLogo, useToast, confirm, Stat } from '../ui.jsx';
+import { Icon, Spinner, Chip, Empty, Modal, Field, Seg, Track, StageChip, BrandMark, CompanyLogo, useToast, confirm, Stat, Countdown, Clock } from '../ui.jsx';
 import { JDView } from '../components/JobDescription.jsx';
 import { ProfileForm, ProfileView } from '../components/ProfileForm.jsx';
 import { ChangePassword } from '../auth/Login.jsx';
@@ -13,6 +13,8 @@ import { fmtDate, fmtShort, fmtDT, lpa, daysLeft, initials } from '../lib/format
 import { APP_VERSION } from '../version.js';
 import { roleName } from '../../shared/roles.js';
 import { resumeChoices } from '../../shared/resumes.js';
+import { deadlineAt, fmtDeadline } from '../../shared/time.js';
+import { ThemeCard, SecurityCard } from '../components/AccountCards.jsx';
 
 const Ctx = createContext(null);
 const useP = () => useContext(Ctx);
@@ -39,16 +41,20 @@ export default function StudentApp() {
     <div className="shell">
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside className={`side ${navOpen ? 'open' : ''}`}>
-        <div className="brandbar"><BrandMark settings={s} /><div className="grow"><b>{s.shortName}</b><span>{s.unit}</span></div></div>
+        <div className="brandbar"><BrandMark settings={s} /><div className="grow" title={s.portalName}><b>{s.shortName}</b><span>{(s.portalName || '').replace(new RegExp('^' + (s.shortName || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\s*'), '') || s.unit}</span></div></div>
+        <div className="side-clock"><Clock compact /></div>
         <div className="side-scroll"><nav className="nav">{nav.map((n) => <NavLink key={n.to} to={`/student/${n.to}`}><Icon n={n.i} /><span className="lbl">{n.l}</span>{n.n ? <span className="n">{n.n}</span> : null}</NavLink>)}</nav>{s.contactEmail && <p className="xs muted" style={{ padding: '0 18px' }}>Questions? <a href={`mailto:${s.contactEmail}`}>{s.contactEmail}</a></p>}</div>
         <div className="side-foot">
-          <div className="who"><span className="avatar">{initials(fullName(p.profile) || user.email)}</span><div className="grow"><div className="trunc" style={{ fontWeight: 600 }}>{fullName(p.profile)}</div><div className="xs muted trunc">{p.profile.regNo}</div></div></div>
-          <div className="row mt8"><button className="btn sm" onClick={() => setPw(true)}><Icon n="key" />Password</button><button className="btn sm ghost" onClick={signOut}><Icon n="out" />Sign out</button></div>
+          <NavLink to="/student/profile" className={({ isActive }) => `who me-chip${isActive ? ' active' : ''}`} title="My profile: details, resumes, theme, password and sign out">
+            <span className="avatar">{initials(fullName(p.profile) || user.email)}</span>
+            <div className="grow lbl" style={{ minWidth: 0 }}><div className="trunc" style={{ fontWeight: 600 }}>{fullName(p.profile)}</div><div className="xs muted trunc">{p.profile.regNo}</div></div>
+            <Icon n="arrowR" size={14} />
+          </NavLink>
           <div className="builtby">Built by LSAWS · v{APP_VERSION} · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
         </div>
       </aside>
       <div className="content">
-        <div className="topbar"><button className="btn icon" onClick={() => setNavOpen(true)} aria-label="Open menu"><Icon n="menu" /></button><b className="serif">{s.shortName} {s.unit}</b></div>
+        <div className="topbar"><button className="btn icon" onClick={() => setNavOpen(true)} aria-label="Open menu"><Icon n="menu" /></button><b className="serif grow">{s.shortName}</b><Clock compact /></div>
         <main className="main" ref={mainRef}><div className="main-inner" style={{ maxWidth: 1120 }}>
           <Routes>
             <Route path="home" element={<Home />} />
@@ -79,7 +85,7 @@ function Home() {
   const p = useP(); const nav = useNavigate();
   const c = p.completeness;
   const live = p.apps.filter((a) => { const d = p.drives.find((x) => x.id === a.driveId); return d && !isClosed(a.stage) && !reachedOffer(d, a.stage); });
-  const openForMe = p.drives.filter((d) => d.open && d.eligible && !appFor(p, d.id)).sort((a, b) => String(a.deadline || '9').localeCompare(String(b.deadline || '9')));
+  const openForMe = p.drives.filter((d) => d.open && d.eligible && !appFor(p, d.id)).sort((a, b) => (deadlineAt(a.deadline) || 9e15) - (deadlineAt(b.deadline) || 9e15));
   return <>
     <Head title={`Hello, ${p.profile.firstName || fullName(p.profile)}`} sub={`${p.profile.course || ''}${p.profile.spec1 ? ' · ' + p.profile.spec1 : ''}${p.profile.batch ? ' · Batch ' + p.profile.batch : ''}`} />
     {c.pct < 100 && <div className="card pad mb"><div className="row"><div className="grow"><b>Your profile is {c.pct}% complete</b><div className="small muted">Companies receive your profile when you apply. Missing: {c.missing.slice(0, 5).join(', ')}{c.missing.length > 5 ? '…' : ''}</div></div>{p.editable.length > 0 && <button className="btn primary" onClick={() => nav('/student/profile')}>Complete profile</button>}</div><div className="meter mt8"><i style={{ width: `${c.pct}%` }} /></div></div>}
@@ -91,7 +97,7 @@ function Home() {
       <Stat icon="award" tone="ok" v={p.offers.length} l="offers" />
     </div>
     <div className="grid2">
-      <div className="card pad"><h3>Apply next</h3>{openForMe.length ? openForMe.slice(0, 5).map((d) => { const n = daysLeft(d.deadline); return <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role}{d.ctc ? ` · ${lpa(d.ctc)}` : ''}</div></div>{d.deadline && <Chip tone={n <= 1 ? 'bad' : n <= 3 ? 'warn' : ''}>{n === 0 ? 'Closes today' : `${n} days left`}</Chip>}</div>; }) : <p className="muted small">Nothing new right now. New opportunities show up here when the placement cell publishes them.</p>}</div>
+      <div className="card pad"><h3>Apply next</h3>{openForMe.length ? openForMe.slice(0, 5).map((d) => { return <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role}{d.ctc ? ` · ${lpa(d.ctc)}` : ''}</div></div>{d.deadline && <Countdown deadline={d.deadline} />}</div>; }) : <p className="muted small">Nothing new right now. New opportunities show up here when the placement cell publishes them.</p>}</div>
       <div className="card pad"><h3>Where you stand</h3>{live.length ? live.slice(0, 5).map((a) => { const d = p.drives.find((x) => x.id === a.driveId); return <div key={a.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role}</div></div><StageChip drive={d} stage={stuStage(d, a)} student /></div>; }) : <p className="muted small">Applications in process appear here with their current round.</p>}</div>
     </div>
     {p.notices.length > 0 && <><h2 className="section-t">Notices from the placement cell</h2><div className="card">{p.notices.map((n) => <div key={n.id} className="list-row" style={{ padding: '14px 18px', alignItems: 'flex-start' }}><div className="grow"><div className="row"><b className="serif" style={{ fontSize: 16 }}>{n.title}</b>{n.pinned && <Chip tone="brand">Pinned</Chip>}<span className="xs muted right">{fmtDate(n.date)}</span></div><div className="prose small mt8">{n.body}</div>{n.link && <a className="small" href={n.link} target="_blank" rel="noreferrer">Open link</a>}</div></div>)}</div></>}
@@ -108,18 +114,18 @@ function Opportunities() {
     if (f === 'applied') return a && a.stage !== 'Withdrawn';
     if (f === 'not') return d.open && !d.eligible;
     return true;
-  }).sort((a, b) => ord === 'soon' ? String(a.deadline || '9').localeCompare(String(b.deadline || '9')) : String(b.driveDate || b.deadline || '').localeCompare(String(a.driveDate || a.deadline || ''))), [p, f, ord]);
+  }).sort((a, b) => ord === 'soon' ? (deadlineAt(a.deadline) || 9e15) - (deadlineAt(b.deadline) || 9e15) : String(b.driveDate || b.deadline || '').localeCompare(String(a.driveDate || a.deadline || ''))), [p, f, ord]);
   const n = (k) => p.drives.filter((d) => { const a = appFor(p, d.id); return k === 'open' ? d.open && d.eligible && (!a || a.stage === 'Withdrawn') : k === 'applied' ? a && a.stage !== 'Withdrawn' : k === 'not' ? d.open && !d.eligible : true; }).length;
   return <>
     <Head title="Opportunities" sub="Companies hiring through the placement cell. You can apply to the ones you are eligible for until the deadline." />
     <div className="toolbar"><Seg value={f} onChange={setF} items={[{ k: 'open', l: 'Open for me', n: n('open') }, { k: 'applied', l: 'Applied', n: n('applied') }, { k: 'not', l: 'Not eligible', n: n('not') }, { k: 'all', l: 'All', n: n('all') }]} /><span className="grow" /><label className="sortmenu"><span className="muted">Sort</span><select value={ord} onChange={(e) => setOrd(e.target.value)} aria-label="Sort by"><option value="new">Newest first</option><option value="soon">Deadline, soonest</option></select></label></div>
-    <div className="card">{list.length ? list.map((d) => { const a = appFor(p, d.id); const left = daysLeft(d.deadline); return <div key={d.id} className="opp" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}>
+    <div className="card">{list.length ? list.map((d) => { const a = appFor(p, d.id); return <div key={d.id} className="opp" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}>
       <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}><CompanyLogo name={d.companyName} logoV={d.logoV} id={d.companyId} size={44} /><div><h4>{d.companyName}</h4><div className="small">{d.role} · {d.type}</div>
-        <div className="meta">{(d.ctc || d.ctcText) && <span>{d.ctcText || lpa(d.ctc)}</span>}{d.stipend && <span>Stipend {d.stipend}</span>}{d.location && <span>{d.location}</span>}{d.deadline && <span>Apply by {fmtShort(d.deadline)}</span>}{d.driveDate && <span>Drive {fmtShort(d.driveDate)}</span>}{d.roles?.length > 0 && <span><b>{d.roles.length} roles</b>: {d.roles.map((r) => r.name).join(', ')}</span>}</div>
+        <div className="meta">{(d.ctc || d.ctcText) && <span>{d.ctcText || lpa(d.ctc)}</span>}{d.stipend && <span>Stipend {d.stipend}</span>}{d.location && <span>{d.location}</span>}{d.deadline && <span>Apply by {fmtDeadline(d.deadline, { short: true })}</span>}{d.driveDate && <span>Drive {fmtShort(d.driveDate)}</span>}{d.roles?.length > 0 && <span><b>{d.roles.length} roles</b>: {d.roles.map((r) => r.name).join(', ')}</span>}</div>
         {!d.eligible && !a && <div className="xs mt8" style={{ color: 'var(--bad)' }}>{d.reasons[0]}{d.reasons.length > 1 ? ` (+${d.reasons.length - 1} more)` : ''}</div>}
         {d.jd?.skills?.length > 0 && <div className="row wrap mt8" style={{ gap: 4 }}>{d.jd.skills.slice(0, 5).map((x) => <Chip key={x}>{x}</Chip>)}</div>}
       </div></div>
-      <div style={{ textAlign: 'right' }}>{a && a.stage !== 'Withdrawn' ? <StageChip drive={d} stage={stuStage(d, a)} student /> : d.open ? (d.eligible ? <Chip tone={left != null && left <= 2 ? 'warn' : 'ok'}>{left === 0 ? 'Closes today' : left != null ? `${left} days left` : 'Open'}</Chip> : <Chip tone="bad">Not eligible</Chip>) : <Chip>{d.status}</Chip>}</div>
+      <div style={{ textAlign: 'right' }}>{a && a.stage !== 'Withdrawn' ? <StageChip drive={d} stage={stuStage(d, a)} student /> : d.open ? (d.eligible ? (d.deadline ? <Countdown deadline={d.deadline} /> : <Chip tone="ok">Open</Chip>) : <Chip tone="bad">Not eligible</Chip>) : <Chip>{d.status === 'Open' ? 'Closed' : d.status}</Chip>}</div>
     </div>; }) : <Empty title={f === 'open' ? 'No open opportunities for you right now' : 'Nothing here'}>{f === 'open' ? 'Check back soon, and keep your profile complete so you are ready to apply.' : ''}</Empty>}</div>
   </>;
 }
@@ -261,6 +267,7 @@ function Profile() {
       <Field label="Which details? (optional)"><select className="select" multiple style={{ height: 140 }} value={req.fields} onChange={(e) => setReq({ ...req, fields: [...e.target.selectedOptions].map((o) => o.value) })}>{FIELDS.map((f) => <option key={f.key} value={f.key}>{f.label}</option>)}</select></Field>
       <Field label="What should change?" req style={{ marginTop: 12 }}><textarea className="textarea" value={req.message} onChange={(e) => setReq({ ...req, message: e.target.value })} placeholder="e.g. My UG percentage is 78.4, not 74.8. Marks card attached on the drive link." /></Field>
     </Modal>}
+    {!edit && <div className="grid2 mt" style={{ alignItems: 'start' }}><SecurityCard /><ThemeCard /></div>}
   </>;
 }
 

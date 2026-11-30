@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { stageList, isClosed, reachedOffer, STUDENT_LABEL } from '../shared/stages.js';
+import { timeLeft, fmtDeadline, istParts } from '../shared/time.js';
 
 /* ---------- icons (inline, stroke) ---------- */
 const P = {
@@ -338,4 +339,52 @@ export function Person({ name, sub, onName }) {
 // Number card with a tinted icon square (Tabler-style)
 export function Stat({ v, l, s, icon = 'chart', tone = '' }) {
   return <div className="stat"><span className={`sic ${tone}`}><Icon n={icon} size={18} /></span><div style={{ minWidth: 0 }}><div className="v">{v}</div><div className="l">{l}</div>{s ? <div className="s">{s}</div> : null}</div></div>;
+}
+
+/* ---------- time (IST engine in shared/time.js) ---------- */
+// Re-render on a timer (one shared interval per period)
+const ticks = new Map();
+export function useNow(every = 30000) {
+  const [t, setT] = useState(Date.now());
+  useEffect(() => {
+    let k = ticks.get(every);
+    if (!k) { k = { subs: new Set(), id: null }; k.id = setInterval(() => k.subs.forEach((f) => f(Date.now())), every); ticks.set(every, k); }
+    k.subs.add(setT);
+    return () => { k.subs.delete(setT); if (!k.subs.size) { clearInterval(k.id); ticks.delete(every); } };
+  }, [every]);
+  return t;
+}
+// Live "Closes in 3h 20m" chip
+export function Countdown({ deadline, closedLabel = 'Deadline passed', hideFar = false }) {
+  const now = useNow(30000);
+  const t = timeLeft(deadline, now);
+  if (!t) return null;
+  if (t.past) return <Chip tone="bad">{closedLabel}</Chip>;
+  if (t.left > 45 * 86400000 || (hideFar && !t.urgent && t.left > 3 * 86400000)) return null; // far-off deadlines need no countdown
+  return <Chip tone={t.tone === 'ok' ? '' : t.tone} title={`Closes ${fmtDeadline(deadline)} IST`}>{t.label}</Chip>;
+}
+// Date + time picker for deadlines, stored as 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:mm' (IST)
+export function DeadlineInput({ value, onChange }) {
+  const v = String(value || '');
+  const day = v.slice(0, 10), time = /T\d{2}:\d{2}$/.test(v) ? v.slice(11, 16) : '';
+  const put = (d, t) => onChange(d ? (t ? `${d}T${t}` : d) : '');
+  return <div className="row" style={{ gap: 6 }}>
+    <input className="input" type="date" value={day} onChange={(e) => put(e.target.value, time)} aria-label="Apply-by date" style={{ flex: '1 1 140px' }} />
+    <input className="input" type="time" value={time} onChange={(e) => put(day, e.target.value)} disabled={!day} aria-label="Apply-by time" style={{ flex: '0 1 120px' }} />
+  </div>;
+}
+
+// Live India-time clock: "10:59:32 am · Mon, 30 Nov". Small enough for the top bar.
+const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MO = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function Clock({ compact = false }) {
+  const now = useNow(1000);
+  const p = istParts(now);
+  const h12 = p.h % 12 || 12, pad = (n) => String(n).padStart(2, '0');
+  return <div className={`clock ${compact ? 'compact' : ''}`} role="timer" aria-label={`India time ${h12}:${pad(p.mi)} ${p.h < 12 ? 'am' : 'pm'}`} title="India Standard Time (IST). Deadlines and schedules use this time.">
+    <span className="ck-dot" aria-hidden="true" />
+    <span className="ck-t">{pad(h12)}<i className="ck-colon">:</i>{pad(p.mi)}{!compact && <span className="ck-s">:{pad(p.s)}</span>}</span>
+    <span className="ck-ap">{p.h < 12 ? 'AM' : 'PM'}</span>
+    {!compact && <span className="ck-d">{WD[p.wd]}, {p.d} {MO[p.mo - 1]}</span>}
+  </div>;
 }

@@ -3,7 +3,7 @@ export class HttpError extends Error { constructor(status, msg) { super(msg); th
 export const json = (obj, status = 200, headers = {}) =>
   new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
 export const now = () => new Date().toISOString();
-export const today = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10); // IST date
+export { todayIST as today } from '../../shared/time.js'; // IST calendar date
 export const listEnv = (v) => String(v || '').toLowerCase().split(/[\s,;]+/).filter(Boolean);
 export const rid = (p = '') => p + Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => (b % 36).toString(36)).join('');
 export const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+- **India-time engine** (`shared/time.js`) used by both the server and the screens. Fixes Excel dates importing one day early, “days left” rounding the wrong way, and times shifting on devices set to another time zone.
+- **Deadline with a time**: “Apply by” accepts an optional time (stored as `YYYY-MM-DDTHH:mm`, IST); date-only deadlines close at 11:59 pm. Live countdown chips, a banner with *Close applications* / *Extend by a day* when an open opportunity is past its deadline, timed calendar (.ics) events, readable deadlines in Excel exports.
+- Publishing or emailing is blocked while the deadline has passed. Late Google Form responses are judged by the student's submission time.
+- **Portal name** setting (`PORTAL_NAME` variable or Settings → Brand), used in the browser tab, sign-in page, sidebar and emails. Default: “<short name> Placement Management Portal”.
+- **My profile** for the placement team (name, designation, phone; designation shown on Team & access). Password and *Sign out* move from the sidebar to My profile for staff and students; the sidebar keeps a small name chip.
+- **Themes**: Light, Dark or Match my device, per device, applied before first paint.
+- **Live IST clock** in the top bar, the student sidebar and the phone header.
+- Labels: “Current %” in place of “PG” in candidate tables and the student apply note.
+
 ## 1.1.0
 - **Google Form applications**: connect a form to an opportunity with a copy-paste Apps Script; responses become candidates automatically (matched by register number, email or mobile), resubmissions update the same application, late and ineligible responses are flagged, and unmatched ones wait in a per-opportunity form inbox. The script can add the standard questions to the form.
 - **Several roles in one opportunity**: one role or ranked preferences; role column, filter, counts, bulk assign and one sheet per role in company exports; offers use the role's name and CTC; students can change their choice until the deadline.

@@ -5,6 +5,7 @@ import { Chip, Empty, Seg, CompanyLogo, ExportMenu } from '../ui.jsx';
 import { todayISO } from '../lib/format.js';
 import { downloadXlsx, downloadJson } from '../lib/sheets.js';
 import { DS_TONE } from './Drives.jsx';
+import { fmtTimeIST, hasTime, deadlineAt } from '../../shared/time.js';
 
 // Pull a YYYY-MM-DD out of free text like "2026-11-20 10:30", "20/11/2026", "20 Nov 2026"
 export function parseLooseDate(t) {
@@ -23,7 +24,7 @@ export default function Schedule() {
     for (const d of st.drives) {
       if (d.status === 'Cancelled') continue;
       const n = (st.appsByDrive.get(d.id) || []).filter((a) => a.stage !== 'Withdrawn').length;
-      if (d.deadline) ev.push({ date: d.deadline, kind: 'Applications close', d, n, tone: 'warn' });
+      if (d.deadline) ev.push({ date: d.deadline.slice(0, 10), kind: 'Applications close', d, n, tone: 'warn', time: `${fmtTimeIST(hasTime(d.deadline) ? d.deadline : d.deadline + 'T23:59')} IST`, at: deadlineAt(d.deadline) });
       if (d.driveDate) ev.push({ date: d.driveDate, kind: 'Drive day', d, n, tone: 'brand', venue: d.venue || d.mode });
       for (const [stage, r] of Object.entries(d.rounds || {})) { const dt = parseLooseDate(r?.date); if (dt) ev.push({ date: dt, kind: stage, d, n: (st.appsByDrive.get(d.id) || []).filter((a) => a.stage === stage).length, tone: 'info', venue: r.venue, time: r.date }); }
     }
@@ -34,7 +35,7 @@ export default function Schedule() {
   const ics = () => {
     const esc = (t) => String(t || '').replace(/[\\,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
     const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', `PRODID:-//${st.settings.shortName} Placement Cell//LSAWS//EN`, 'CALSCALE:GREGORIAN'];
-    list.forEach((e, i) => { const d = e.date.replace(/-/g, ''); const nx = new Date(e.date + 'T00:00:00Z'); nx.setUTCDate(nx.getUTCDate() + 1); lines.push('BEGIN:VEVENT', `UID:${e.d.id}-${i}-${d}@placement`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`, `DTSTART;VALUE=DATE:${d}`, `DTEND;VALUE=DATE:${nx.toISOString().slice(0, 10).replace(/-/g, '')}`, `SUMMARY:${esc(`${e.d.companyName}: ${e.kind}`)}`, `DESCRIPTION:${esc(`${e.d.role || ''}${e.time ? ' · ' + e.time : ''}`)}`, ...(e.venue ? [`LOCATION:${esc(e.venue)}`] : []), 'END:VEVENT'); });
+    list.forEach((e, i) => { const d = e.date.replace(/-/g, ''); const nx = new Date(e.date + 'T00:00:00Z'); nx.setUTCDate(nx.getUTCDate() + 1); const u = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z'; lines.push('BEGIN:VEVENT', `UID:${e.d.id}-${i}-${d}@placement`, `DTSTAMP:${u(Date.now())}`, ...(e.at ? [`DTSTART:${u(e.at - 1800000)}`, `DTEND:${u(e.at)}`] : [`DTSTART;VALUE=DATE:${d}`]), ...(e.at ? [] : [`DTEND;VALUE=DATE:${nx.toISOString().slice(0, 10).replace(/-/g, '')}`]), `SUMMARY:${esc(`${e.d.companyName}: ${e.kind}`)}`, `DESCRIPTION:${esc(`${e.d.role || ''}${e.time ? ' · ' + e.time : ''}`)}`, ...(e.venue ? [`LOCATION:${esc(e.venue)}`] : []), 'END:VEVENT'); });
     lines.push('END:VCALENDAR');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/calendar' })); a.download = `${st.settings.shortName}-placement-schedule.ics`; a.click();
   };

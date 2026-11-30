@@ -3,6 +3,7 @@ import { useStore } from './StaffApp.jsx';
 import { Modal, Icon, Field, Seg, useToast } from '../ui.jsx';
 import { fmtDate, lpa, copy } from '../lib/format.js';
 import { describeEligibility } from '../../shared/eligibility.js';
+import { fmtDeadline } from '../../shared/time.js';
 
 // Ready-to-send announcement for an opportunity: WhatsApp / email text with the portal link and (if connected) the Google Form link.
 export default function ShareKit({ d, onClose }) {
@@ -22,7 +23,7 @@ export default function ShareKit({ d, onClose }) {
       d.roles?.length > 0 && `Roles: ${d.roles.map((r) => r.name + (r.ctc ? ` (${lpa(r.ctc)})` : '')).join(', ')}${d.roleMode === 'multi' && d.roles.length > 1 ? ' — apply for more than one, in order of preference' : ' — choose one'}`,
       d.driveDate && `Drive date: ${fmtDate(d.driveDate)}`,
       elig.length && `Eligibility: ${elig.join('; ')}`,
-      d.deadline && `Apply by: *${fmtDate(d.deadline)}*`,
+      d.deadline && `Apply by: *${fmtDeadline(d.deadline)} IST*`,
       '',
       (via === 'portal' || via === 'both') && `Apply on the placement portal: ${portal}`,
       (via === 'form' || via === 'both') && form && `${via === 'both' ? 'Or apply through the Google Form' : 'Apply through the Google Form'}: ${form}`,
@@ -32,7 +33,7 @@ export default function ShareKit({ d, onClose }) {
     return L.filter((x) => typeof x === 'string').join('\n').replace(/\n{3,}/g, '\n\n').trim();
   }, [d, via, portal, form, st.settings]);
   const plain = text.replace(/\*/g, '');
-  const subject = `${d.companyName} — ${d.role || d.title}${d.deadline ? ` · apply by ${fmtDate(d.deadline)}` : ''}`;
+  const subject = `${d.companyName} — ${d.role || d.title}${d.deadline ? ` · apply by ${fmtDeadline(d.deadline, { short: true })}` : ''}`;
 
   return <Modal title="Share this opportunity" onClose={onClose} footer={<>
     <button className="btn" onClick={() => { copy(portal); toast('Portal link copied'); }}><Icon n="link" />Copy portal link</button>

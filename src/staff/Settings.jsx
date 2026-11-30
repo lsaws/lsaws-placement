@@ -52,7 +52,7 @@ function Brand({ onBrand }) {
   return <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,1.2fr) minmax(0,.8fr)' }}>
     <div className="card pad col" style={{ gap: 16 }}>
       <Field label="Institution name"><input className="input" value={v.orgName} onChange={set('orgName')} /></Field>
-      <div className="form-grid"><Field label="Short name" hint="Shown in the sidebar"><input className="input" value={v.shortName} onChange={set('shortName')} /></Field><Field label="Unit name"><input className="input" value={v.unit} onChange={set('unit')} /></Field></div>
+      <div className="form-grid"><Field label="Portal name" hint="Browser tab, sign-in page and emails"><input className="input" value={v.portalName || ''} onChange={set('portalName')} /></Field><Field label="Short name" hint="Shown in the sidebar"><input className="input" value={v.shortName} onChange={set('shortName')} /></Field><Field label="Unit name"><input className="input" value={v.unit} onChange={set('unit')} /></Field></div>
       <ImageSetting label="Logo (full)" hint="Used on the sign-in page. Upload a file, or paste a link to the logo on the college website." value={v.logo} onChange={(x) => setV({ ...v, logo: x })} />
       <ImageSetting square label="Icon (square)" hint="Sidebar and browser tab. A square version of the logo works best." value={v.icon} onChange={(x) => setV({ ...v, icon: x })} />
       <ImageSetting label="Sign-in page photo" hint="A campus photograph behind the sign-in panel." value={v.loginImage} onChange={(x) => setV({ ...v, loginImage: x })} />

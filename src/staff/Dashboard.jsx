@@ -1,11 +1,12 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Chip, Empty, Icon, Stat } from '../ui.jsx';
+import { Chip, Empty, Icon, Stat, Countdown } from '../ui.jsx';
 import { ACTIVE_OFFER, stageList, isClosed, reachedOffer } from '../../shared/stages.js';
 import { fullName } from '../../shared/fields.js';
 import { fmtShort, lpa, daysLeft, todayISO, ratio } from '../lib/format.js';
 import { DS_TONE } from './Drives.jsx';
+import { isPast, deadlineAt, fmtDeadline } from '../../shared/time.js';
 
 export function Bars({ rows, fmt = (v) => v, max }) {
   const m = max || Math.max(1, ...rows.map((r) => r.v));
@@ -36,7 +37,7 @@ export default function Dashboard() {
   const today = todayISO();
   const open = st.drives.filter((d) => d.status === 'Open');
   const upcoming = st.drives.filter((d) => d.driveDate && d.driveDate >= today && !['Cancelled', 'Completed'].includes(d.status)).sort((a, b) => a.driveDate.localeCompare(b.driveDate)).slice(0, 6);
-  const closing = open.filter((d) => d.deadline && d.deadline >= today).sort((a, b) => a.deadline.localeCompare(b.deadline)).slice(0, 6);
+  const closing = open.filter((d) => d.deadline && !isPast(d.deadline)).sort((a, b) => deadlineAt(a.deadline) - deadlineAt(b.deadline)).slice(0, 6);
   const applied = new Set(st.apps.map((a) => a.studentId));
   const neverApplied = st.students.filter((s) => !applied.has(s.id) && s.placementStatus === 'Unplaced').length;
   const funnel = useMemo(() => {
@@ -99,7 +100,7 @@ export default function Dashboard() {
     <div className="grid2">
       <div className="card pad"><h3>Selection funnel, all opportunities</h3><Bars rows={funnel} /></div>
       <div className="card pad"><h3>Placement rate by major</h3>{bySpec.length ? <Bars rows={bySpec} fmt={(v) => `${v}%`} max={100} /> : <p className="muted">—</p>}</div>
-      <div className="card pad"><h3>Closing soon</h3>{closing.length ? closing.map((d) => { const n = daysLeft(d.deadline); const c = (st.appsByDrive.get(d.id) || []).length; return <div key={d.id} className="list-row click" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role} · {c} applied</div></div><Chip tone={n <= 1 ? 'bad' : n <= 3 ? 'warn' : ''}>{n === 0 ? 'Today' : `${n} days`}</Chip></div>; }) : <p className="muted small">No open opportunity has a deadline coming up.</p>}</div>
+      <div className="card pad"><h3>Closing soon</h3>{closing.length ? closing.map((d) => { const c = (st.appsByDrive.get(d.id) || []).length; return <div key={d.id} className="list-row click" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role} · {c} applied · {fmtDeadline(d.deadline, { short: true })}</div></div><Countdown deadline={d.deadline} /></div>; }) : <p className="muted small">No open opportunity has a deadline coming up.</p>}</div>
       <div className="card pad"><h3>Upcoming drives</h3>{upcoming.length ? upcoming.map((d) => <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role} · {d.mode || d.venue || ''}</div></div><span className="small tnum">{fmtShort(d.driveDate)}</span><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></div>) : <p className="muted small">No drive dates ahead. Add them on each opportunity.</p>}</div>
       <div className="card pad"><h3>New applications, last 24 hours</h3>{recent.n ? <>
         <div className="row wrap mb8"><b className="serif" style={{ fontSize: 28 }}>{recent.n}</b><span className="small muted">{Object.entries(recent.src).map(([k, v]) => `${v} ${{ student: 'on the portal', form: 'by Google Form', team: 'added by the team', import: 'imported' }[k] || k}`).join(', ')}</span></div>

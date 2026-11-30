@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useStore } from './StaffApp.jsx';
-import { Icon, Chip, Empty, Tabs, Seg, SearchBox, Rail, StageChip, Track, Modal, Field, Menu, CompanyLogo, useSort, sortRows, usePager, useSelection, useToast, confirm, useDebounced, SortMenu, Stat, Person, stageTone } from '../ui.jsx';
+import { Icon, Chip, Empty, Tabs, Seg, SearchBox, Rail, StageChip, Track, Modal, Field, Menu, CompanyLogo, useSort, sortRows, usePager, useSelection, useToast, confirm, useDebounced, SortMenu, Stat, Person, stageTone, Countdown } from '../ui.jsx';
 import { stageList, isClosed, reachedOffer, CLOSED_OUTCOMES } from '../../shared/stages.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { FIELDS, FIELD, fullName, mapHeaders, normReg, normEmail, last10, splitName, titleCase } from '../../shared/fields.js';
@@ -17,6 +17,9 @@ import { DS_TONE, driveCounts } from './Drives.jsx';
 import DriveEditor from './DriveEditor.jsx';
 import StudentDrawer from './StudentDrawer.jsx';
 import { EligibilityFields, matches } from '../components/Eligibility.jsx';
+import { dateToYMD, fmtDeadline, isPast, todayIST, hasTime } from '../../shared/time.js';
+// next day at the same time, but never earlier than tomorrow (IST)
+const extendDay = (v) => { const base = String(v).slice(0, 10) < todayIST() ? todayIST() : String(v).slice(0, 10); const t = new Date(Date.parse(base + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10); return hasTime(v) ? `${t}${String(v).slice(10)}` : t; };
 
 export const SOURCE_LABEL = { student: 'Portal', form: 'Google Form', team: 'Added by team', import: 'Imported' };
 const TOP = { cand: 'cand', elig: 'cand', import: 'cand', board: 'rounds', results: 'rounds', form: 'form', about: 'about' };
@@ -51,7 +54,7 @@ export default function DriveDetail() {
         <div style={{ minWidth: 0 }}>
           <div className="pre">{[d.type, d.location, d.ctc ? lpa(d.ctc) : d.ctcText].filter(Boolean).join(' · ') || 'Opportunity'}</div>
           <div className="row wrap" style={{ gap: 10 }}><h1>{d.role || d.title || d.companyName}</h1><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></div>
-          <p>{d.companyName}{d.deadline ? ` · apply by ${fmtDate(d.deadline)}` : ''}{d.driveDate ? ` · drive on ${fmtDate(d.driveDate)}` : ''}</p>
+          <p className="row wrap" style={{ gap: 8 }}><span>{d.companyName}{d.deadline ? ` · apply by ${fmtDeadline(d.deadline)} IST` : ''}{d.driveDate ? ` · drive on ${fmtDate(d.driveDate)}` : ''}</span>{d.status === 'Open' && d.deadline && <Countdown deadline={d.deadline} />}</p>
         </div>
       </div>
       {W && <div className="acts">
@@ -78,6 +81,9 @@ export default function DriveDetail() {
       <Stat icon="refresh" tone="purple" v={c.inProcess} l="still in process" />
       <Stat icon="award" tone="ok" v={c.selected} l="selected" s={d.openings ? `${d.openings} openings` : ''} />
     </div>
+    {d.status === 'Open' && d.deadline && isPast(d.deadline) && st.canWrite && <div className="note warn mb row wrap"><span className="grow">The deadline ({fmtDeadline(d.deadline)} IST) has passed: students can no longer apply, but this opportunity still says Open.</span>
+      <button className="btn sm" onClick={async () => { try { const r = await patch(`drives/${d.id}`, { deadline: extendDay(d.deadline) }); st.merge('drives', [r.drive]); toast(`Deadline moved to ${fmtDeadline(r.drive.deadline)}`); } catch (e) { toast(e.message, { bad: true }); } }}>Extend by a day</button>
+      <button className="btn sm primary" onClick={() => setStatus('Applications closed')}>Close applications</button></div>}
     {d.mailWaiting?.length > 0 && st.canWrite && <div className="note warn mb row wrap"><span className="grow">{d.mailWaiting.length} students did not get the email yet (Google's daily sending limit).</span><button className="btn sm" onClick={async () => { try { const r = await post(`drives/${d.id}/notify-rest`); st.merge('drives', [r.drive]); toast(r.message); } catch (e) { toast(e.message, { bad: true }); } }}>Send the rest now</button></div>}
     <section className="tabcard">
     <Tabs value={TOP[tab] || 'cand'} onChange={(k) => setTab(k === 'rounds' ? 'board' : k)} tabs={[{ k: 'cand', l: 'Candidates', n: apps.length }, { k: 'rounds', l: 'Rounds', n: stageList(d).length }, { k: 'form', l: 'Google Form', n: (st.intake || []).filter((x) => x.driveId === d.id).length || null }, { k: 'about', l: 'Details' }]} />
@@ -155,7 +161,7 @@ function Candidates({ d, apps, onStudent }) {
         {R && <td onClick={(e) => e.stopPropagation()} style={{ minWidth: 170 }}>{W ? <select className={`pill-select ${a.role ? 'role' : 'warn'}`} value={a.role || ''} onChange={(e) => setRole(a, e.target.value)} aria-label="Role">{!a.role && <option value="">Choose role…</option>}{d.roles.map((r) => <option key={r.id} value={r.id}>{(a.roles || []).includes(r.id) && (a.roles || []).length > 1 ? `${a.roles.indexOf(r.id) + 1}. ` : ''}{r.name}</option>)}</select> : <b className="small">{roleName(d, a.role) || '—'}</b>}{(a.roles || []).length > 1 && <div className="xs muted trunc" style={{ maxWidth: 200, marginTop: 3 }} title={rolesText(d, a)}>Prefers: {rolesText(d, a)}</div>}</td>}
         <td className="small">{s.spec1 || '—'}{s.spec2 ? <span className="muted"> / {s.spec2}</span> : ''}</td>
         <td className="num">{pct(s.ugPct)}</td><td className="num">{pct(s.pgPct)}</td>
-        <td className="nowrap small">{fmtShort(a.created)}<div className="xs muted">{a.source === 'student' ? 'self, on portal' : a.source === 'form' ? <span style={{ color: '#1d4f8c' }}>via Google Form</span> : a.source === 'import' ? 'imported' : 'by team'}</div></td>
+        <td className="nowrap small">{fmtShort(a.created)}<div className="xs muted">{a.source === 'student' ? 'self, on portal' : a.source === 'form' ? <span style={{ color: 'var(--info)' }}>via Google Form</span> : a.source === 'import' ? 'imported' : 'by team'}</div></td>
         <td onClick={(e) => e.stopPropagation()}>{W ? <select className={`pill-select ${stageTone(d, a.stage)}`} value={a.stage} onChange={(e) => setOne(a, e.target.value)} aria-label="Round">{stages.map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select> : <StageChip drive={d} stage={a.stage} />}</td>
         <td><Rail drive={d} stage={a.stage} history={a.history} /></td>
         <td className="small" style={{ maxWidth: 220 }}><div className="row wrap" style={{ gap: 4 }}>{appFlags(a).map((x) => <Chip key={x} tone={x === 'Late' ? 'warn' : 'bad'} title={x === 'Not eligible' ? (a.form?.ineligible || []).join('; ') : 'Submitted after the deadline or after applications closed'}>{x}</Chip>)}</div>{(a.attendance || a.remarks) ? <div className="xs muted trunc">{[a.attendance, a.remarks].filter(Boolean).join(' · ')}</div> : !appFlags(a).length && <span className="muted">—</span>}</td>
@@ -230,7 +236,7 @@ function AddCandidates({ d, apps, onClose }) {
       <div>
         <div className="row mb8"><SearchBox value={q} onChange={setQ} placeholder="Search…" style={{ flex: 1 }} /><button className="btn sm" onClick={() => sel.setAll(pool.map((s) => s.id), true)}>Select all {pool.length}</button>{sel.size > 0 && <button className="btn sm ghost" onClick={sel.clear}>Clear</button>}</div>
         <div className="card" style={{ maxHeight: 460, overflow: 'auto' }}>
-          {pool.slice(0, 500).map((s) => <label key={s.id} className="list-row check" style={{ padding: '8px 12px', display: 'flex' }}><input type="checkbox" checked={sel.has(s.id)} onChange={() => sel.toggle(s.id)} /><div className="grow"><b>{fullName(s)}</b> <span className="xs muted">{s.regNo}</span><div className="xs muted">{s.course} · {s.spec1 || '—'}{s.spec2 ? ' / ' + s.spec2 : ''} · UG {pct(s.ugPct)} · Current {pct(s.pgPct)}</div></div></label>)}
+          {pool.slice(0, 500).map((s) => <label key={s.id} className="list-row check" style={{ padding: '8px 12px', display: 'flex' }}><input type="checkbox" checked={sel.has(s.id)} onChange={() => sel.toggle(s.id)} /><div className="grow"><b>{fullName(s)}</b> <span className="xs muted">{s.regNo}</span><div className="xs muted">{s.course} · {s.spec1 || '—'}{s.spec2 ? ' / ' + s.spec2 : ''} · UG {pct(s.ugPct)} · PG {pct(s.pgPct)}</div></div></label>)}
           {!pool.length && <Empty title="Nobody to add">Everyone who matches is already a candidate.</Empty>}
         </div>
       </div>
@@ -380,8 +386,8 @@ function ImportResponses({ d, onDone }) {
         if (/remark/i.test(hs)) { remarks = String(v); return; }
         const k = colOf[c];
         if (k === '__name') { name = titleCase(v); Object.assign(profile, splitName(name)); return; }
-        if (k) { profile[k] = v instanceof Date ? v.toISOString().slice(0, 10) : v; if (!['regNo', 'email', 'mobile'].includes(k)) answers[hs] = v instanceof Date ? v.toISOString().slice(0, 10) : String(v); return; }
-        if (!/^(s\.? ?no|sl\.? ?no)$/i.test(hs)) answers[hs] = v instanceof Date ? v.toISOString().slice(0, 10) : String(v);
+        if (k) { profile[k] = v instanceof Date ? dateToYMD(v) : v; if (!['regNo', 'email', 'mobile'].includes(k)) answers[hs] = v instanceof Date ? dateToYMD(v) : String(v); return; }
+        if (!/^(s\.? ?no|sl\.? ?no)$/i.test(hs)) answers[hs] = v instanceof Date ? dateToYMD(v) : String(v);
       });
       return { row: sheet.h + i + 2, regNo: profile.regNo, email: profile.email, mobile: profile.mobile, name, profile, answers, stage, attendance, remarks, appliedAt };
     }).filter((x) => x.regNo || x.email || x.mobile);

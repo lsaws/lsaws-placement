@@ -8,6 +8,7 @@ import { fmtDate, lpa, todayISO } from '../lib/format.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { stageList } from '../../shared/stages.js';
 import { JDView } from '../components/JobDescription.jsx';
+import { isPast, fmtDeadline } from '../../shared/time.js';
 
 // Shown at the last click before an opportunity goes live (mode 'publish'), or to email students about an open one
 // (mode 'email' / 'remind'). Nothing is emailed unless the boxes are ticked.
@@ -28,14 +29,14 @@ export default function PublishPreview({ d, mode = 'publish', onClose, onConfirm
   const checks = [
     !d.companyName && ['bad', 'Company name is missing'],
     !(d.role || d.title) && ['warn', 'No role / title'],
-    !d.deadline ? ['warn', 'No “Apply by” date: applications stay open until you close them'] : d.deadline < todayISO() && ['bad', 'The “Apply by” date is in the past: students will not be able to apply'],
+    !d.deadline ? ['warn', 'No “Apply by” date: applications stay open until you close them'] : isPast(d.deadline) && ['bad', `The “Apply by” time (${fmtDeadline(d.deadline)} IST) has passed. Change “Apply by” in Edit first.`],
     !elig.length && ['bad', 'No student meets the eligibility rules'],
     !(d.jd?.overview || d.jd?.responsibilities || d.description) && ['warn', 'No job description yet'],
     !(d.ctc || d.ctcText || d.stipend || roles.some((r) => r.ctc)) && ['warn', 'No pay details'],
     roles.length === 1 && ['warn', 'Only one role listed: students have nothing to choose'],
     (d.roles || []).some((r) => !r.name) && ['warn', 'A role has no name and will be dropped'],
   ].filter(Boolean);
-  const blocking = mode === 'publish' && !d.companyName;
+  const blocking = mode === 'publish' && (!d.companyName || (!!d.deadline && isPast(d.deadline)));
 
   const title = mode === 'publish' ? 'Check and publish' : mode === 'remind' ? 'Remind eligible students' : 'Email eligible students';
   const go = async () => { setBusy(true); try { await onConfirm({ students: emStudents && mail?.connected, team: emTeam && mail?.connected && mode === 'publish', reminder: mode === 'remind' }); } finally { setBusy(false); } };
@@ -76,7 +77,7 @@ export default function PublishPreview({ d, mode = 'publish', onClose, onConfirm
               <p className="xs muted" style={{ marginTop: 0 }}>Sent from <b>{mail.sender}</b>. Only what you tick is sent.</p>
               <label className="check mb8"><input type="checkbox" checked={emStudents} onChange={(e) => setEmStudents(e.target.checked)} /><span>Email the <b>{toEmail.length}</b> eligible students{mode !== 'publish' && applied.size ? ' who have not applied yet' : ''}</span></label>
               {mode === 'publish' && <label className="check"><input type="checkbox" checked={emTeam} onChange={(e) => setEmTeam(e.target.checked)} /><span>Tell the team ({team.length} {team.length === 1 ? 'person' : 'people'})</span></label>}
-              {(emStudents || emTeam) && <div className="note mt8" style={{ fontSize: 12.5 }}><b>Subject:</b> {mode === 'remind' ? 'Reminder: ' : 'New opportunity: '}{d.companyName}{d.role ? ` – ${d.role}` : ''}{d.deadline ? ` | apply by ${fmtDate(d.deadline, { day: 'numeric', month: 'short' })}` : ''}<br />Students see the key details{roles.length ? ', the roles' : ''} and a button to open it on the portal.</div>}
+              {(emStudents || emTeam) && <div className="note mt8" style={{ fontSize: 12.5 }}><b>Subject:</b> {mode === 'remind' ? 'Reminder: ' : 'New opportunity: '}{d.companyName}{d.role ? ` – ${d.role}` : ''}{d.deadline ? ` | apply by ${fmtDeadline(d.deadline, { short: true })}` : ''}<br />Students see the key details{roles.length ? ', the roles' : ''} and a button to open it on the portal.</div>}
               {mail.quota != null && toEmail.length > mail.quota && <p className="xs" style={{ color: 'var(--warn)' }}>Google allows about {mail.quota} more emails from your account today. The rest wait, and you can send them tomorrow from the opportunity page.</p>}
             </>}
         </div>

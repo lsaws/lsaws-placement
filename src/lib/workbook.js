@@ -1,6 +1,7 @@
 // Spreadsheet -> records parsing shared by the importers (plain JS, no React).
 import { mapHeaders, splitName, titleCase, normReg, normEmail } from '../../shared/fields.js';
 import { headerIndex } from './format.js';
+import { dateToYMD, normDeadline } from '../../shared/time.js';
 
 // Turn sheet rows into profile objects using a header -> field map.
 export function rowsToProfiles(rows, hIdx, map) {
@@ -15,7 +16,7 @@ export function rowsToProfiles(rows, hIdx, map) {
       if (v === '' || v == null) return;
       if (k === '__name') Object.assign(p, Object.fromEntries(Object.entries(splitName(titleCase(v))).filter(([, x]) => x)));
       else if (k === 'firstName' || k === 'lastName') p[k] = titleCase(v);
-      else p[k] = v instanceof Date ? v.toISOString().slice(0, 10) : v;
+      else p[k] = v instanceof Date ? dateToYMD(v) : v;
     });
     if (Object.keys(p).length > 1) out.push(p);
   }
@@ -24,7 +25,7 @@ export function rowsToProfiles(rows, hIdx, map) {
 
 /* ---------- consolidated workbook (past drives, applications, offers) ---------- */
 const COL = (row, ...names) => { for (const n of names) { const k = Object.keys(row).find((h) => h.trim().toLowerCase() === n); if (k && row[k] !== '' && row[k] != null) return row[k]; } return ''; };
-const asDate = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v || '').slice(0, 10));
+const asDate = (v) => (v instanceof Date ? dateToYMD(v) : String(v || '').slice(0, 10));
 function sheetObjects(sheet) {
   if (!sheet) return [];
   const h = headerIndex(sheet.rows); const head = sheet.rows[h] || [];
@@ -38,7 +39,7 @@ export function parseWorkbook(sheets) {
   out.companies = sheetObjects(by('companies')).map((r) => ({ name: COL(r, 'company', 'name', 'company name'), industry: COL(r, 'industry'), city: COL(r, 'city'), website: COL(r, 'website'), notes: COL(r, 'notes'), contacts: [{ name: COL(r, 'hr name'), email: COL(r, 'hr email'), phone: String(COL(r, 'hr phone')) }] })).filter((x) => x.name);
   out.drives = sheetObjects(by('drives')).map((r) => ({
     companyName: String(COL(r, 'company', 'company name')).trim(), role: String(COL(r, 'role', 'job role')).trim(), type: COL(r, 'type'), status: COL(r, 'status'),
-    ctc: String(COL(r, 'ctc (lpa)', 'ctc')), ctcText: String(COL(r, 'pay details')), location: COL(r, 'location'), received: asDate(COL(r, 'received')), deadline: asDate(COL(r, 'apply by', 'deadline')), driveDate: asDate(COL(r, 'drive date')),
+    ctc: String(COL(r, 'ctc (lpa)', 'ctc')), ctcText: String(COL(r, 'pay details')), location: COL(r, 'location'), received: asDate(COL(r, 'received')), deadline: normDeadline(COL(r, 'apply by', 'deadline')), driveDate: asDate(COL(r, 'drive date')),
     description: COL(r, 'description'), process: COL(r, 'selection process'), hrName: COL(r, 'hr name'), hrEmail: COL(r, 'hr email'), hrPhone: String(COL(r, 'hr phone')), openings: String(COL(r, 'openings')),
     workMode: COL(r, 'work mode'), bond: COL(r, 'bond'), stipend: String(COL(r, 'stipend')), jdLink: COL(r, 'jd link', 'job description link'),
     ...(() => { const jd = { about: COL(r, 'about the company'), overview: COL(r, 'role overview'), responsibilities: COL(r, 'key responsibilities', 'responsibilities'), requirements: COL(r, 'who should apply', 'requirements'), perks: COL(r, 'pay, perks & benefits', 'perks'), timings: COL(r, 'work location, shift & timings', 'timings'), documents: COL(r, 'documents to carry'), reporting: COL(r, 'reporting instructions & dress code'), skills: String(COL(r, 'skills')).split(',').map((x) => x.trim()).filter(Boolean) }; return Object.values(jd).some((v) => (Array.isArray(v) ? v.length : v)) ? { jd } : {}; })(),

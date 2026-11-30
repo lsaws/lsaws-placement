@@ -1,9 +1,10 @@
 // Opportunity emails, sent from the Google account of the team member who publishes, through a small Apps Script
 // web app that each team member sets up once under their own account. The portal never stores a mail password:
 // only that person's web app URL and a random key (kv 'mail:<email>').
-import { HttpError, json, now, today, readBody, audit } from './core.js';
+import { HttpError, json, now, readBody, audit } from './core.js';
 import { put, getSettings } from './domain.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
+import { isPast, fmtDeadline, fmtDateIST } from '../../shared/time.js';
 
 const token = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -43,7 +44,7 @@ export async function mailRoute(env, request, me) {
     if (!okUrl(url) && !(env.MAIL_ALLOW_LOCAL === '1' && /^http:\/\/127\.0\.0\.1:\d+\//.test(url))) throw new HttpError(400, 'Paste the web app link that ends with /exec (from Deploy → Manage deployments).');
     if (!m.key) throw new HttpError(400, 'Make a key first');
     const t = { ...m, url };
-    const j = await callScript(t, { test: true, to: me.email, subject: 'Placement portal email is connected', html: `<p>This test confirms that the placement portal can send opportunity emails from this account.</p><p>Sent at ${esc(new Date().toISOString())} by ${esc(me.email)}.</p>` });
+    const j = await callScript(t, { test: true, to: me.email, subject: `${(await getSettings(env)).portalName || 'Placement portal'}: email is connected`, html: `<p>This test confirms that the placement portal can send opportunity emails from this account.</p><p>Sent at ${esc(new Date().toISOString())} by ${esc(me.email)}.</p>` });
     Object.assign(m, { url, connectedAt: now(), sender: j.sender || '', quota: j.remaining ?? null });
     await setMail(env, me.email, m); await audit(env, me.email, 'mail.connect', j.sender || '');
     return json({ ...publicMail(m), test: `A test email was sent to ${me.email}.` });
@@ -66,7 +67,7 @@ function body(drive, settings, origin, { reminder, formUrl }) {
   const pay = drive.ctcText || (drive.ctc ? `${drive.ctc} LPA` : '') || (drive.stipend ? `Stipend ${drive.stipend}` : '');
   const roles = (drive.roles || []).filter((r) => r.name);
   const link = `${origin}/student/opportunities/${drive.id}`;
-  const facts = [['Company', drive.companyName], ['Role', drive.role || drive.title], ['Type', drive.type], ['Location', [drive.location, drive.workMode].filter(Boolean).join(' · ')], ['Pay', pay], ['Apply by', drive.deadline ? new Date(drive.deadline + 'T00:00:00').toDateString().slice(4) : ''], ['Drive date', drive.driveDate ? new Date(drive.driveDate + 'T00:00:00').toDateString().slice(4) : '']].filter(([, v]) => v);
+  const facts = [['Company', drive.companyName], ['Role', drive.role || drive.title], ['Type', drive.type], ['Location', [drive.location, drive.workMode].filter(Boolean).join(' · ')], ['Pay', pay], ['Apply by', drive.deadline ? fmtDeadline(drive.deadline) + ' (IST)' : ''], ['Drive date', drive.driveDate ? fmtDateIST(drive.driveDate) : '']].filter(([, v]) => v);
   const brand = settings.accent || '#1F4E79';
   const overview = String(drive.jd?.overview || drive.description || '').split('\n').filter(Boolean).slice(0, 4).map((l) => esc(l.replace(/\*\*/g, ''))).join('<br>');
   const html = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;color:#18181b;max-width:600px">
@@ -80,7 +81,7 @@ ${overview ? `<p style="margin:0 0 14px;color:#3f3f46">${overview}</p>` : ''}
 <p style="margin:18px 0"><a href="${esc(link)}" style="background:${esc(brand)};color:#fff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:bold;display:inline-block">View and apply on the placement portal</a></p>
 ${formUrl ? `<p style="margin:0 0 14px">Or apply through the Google Form: <a href="${esc(formUrl)}">${esc(formUrl)}</a></p>` : ''}
 <p style="margin:18px 0 0;color:#71717a;font-size:12px">You are receiving this because your placement profile meets the eligibility for this opportunity. Sign in with your college email. Questions? Reply to this email.<br>${esc(settings.orgName || '')}${settings.address ? ' · ' + esc(settings.address) : ''}</p></div>`;
-  const subject = `${reminder ? 'Reminder: ' : 'New opportunity: '}${drive.companyName}${drive.role ? ' – ' + drive.role : ''}${drive.deadline ? ` | apply by ${new Date(drive.deadline + 'T00:00:00').toDateString().slice(4, 10)}` : ''}`;
+  const subject = `${reminder ? 'Reminder: ' : 'New opportunity: '}${drive.companyName}${drive.role ? ' – ' + drive.role : ''}${drive.deadline ? ` | apply by ${fmtDeadline(drive.deadline, { short: true })}` : ''}`;
   return { subject, html, link };
 }
 
@@ -90,7 +91,7 @@ export async function notifyDrive(env, request, drive, me, origin) {
   const m = await getMail(env, me.email);
   if (!m.url || !m.connectedAt) throw new HttpError(400, 'Your email is not connected yet. Set it up once in Settings & data → My email.');
   if (!['Open'].includes(drive.status)) throw new HttpError(400, 'Publish the opportunity (status Open) before emailing students.');
-  if (drive.deadline && drive.deadline < today()) throw new HttpError(400, 'The deadline has passed.');
+  if (drive.deadline && isPast(drive.deadline)) throw new HttpError(400, 'The deadline has passed.');
   const settings = await getSettings(env);
   const [studentsR, offersR, appsR, teamR] = await Promise.all([
     // only the fields the eligibility check needs (keeps the Worker's CPU low)
@@ -107,7 +108,7 @@ export async function notifyDrive(env, request, drive, me, origin) {
   if (!to.length && !team.length) throw new HttpError(400, b.reminder ? 'Every eligible student has already applied.' : 'Nobody to email: no eligible students with an email address.');
   const formUrl = drive.form?.enabled !== false && drive.form?.formUrl ? drive.form.formUrl : '';
   const mail = body(drive, settings, origin, { reminder: !!b.reminder, formUrl });
-  const teamHtml = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px"><p><b>${esc(drive.companyName)} – ${esc(drive.role || drive.title)}</b> is published on the placement portal by ${esc(me.email)}.</p><p>${to.length} eligible students were emailed${drive.deadline ? `; applications close on ${esc(drive.deadline)}` : ''}.</p><p><a href="${esc(origin)}/staff/opportunities/${esc(drive.id)}">Open the opportunity</a></p></div>`;
+  const teamHtml = `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px"><p><b>${esc(drive.companyName)} – ${esc(drive.role || drive.title)}</b> is published on the placement portal by ${esc(me.email)}.</p><p>${to.length} eligible students were emailed${drive.deadline ? `; applications close on ${esc(fmtDeadline(drive.deadline))} IST` : ''}.</p><p><a href="${esc(origin)}/staff/opportunities/${esc(drive.id)}">Open the opportunity</a></p></div>`;
   const j = await callScript(m, {
     senderName: `${settings.shortName} ${settings.unit}`,
     batches: [

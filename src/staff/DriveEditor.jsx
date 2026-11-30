@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useStore } from './StaffApp.jsx';
-import { Modal, Field, Tabs, Icon, Chip, Seg, useToast, confirm } from '../ui.jsx';
+import { Modal, Field, Tabs, Icon, Chip, Seg, useToast, confirm, DeadlineInput } from '../ui.jsx';
 import PublishPreview, { emailAfterPublish } from './PublishPreview.jsx';
 import { EligibilityFields } from '../components/Eligibility.jsx';
 import { DEFAULT_ELIGIBILITY, checkEligibility, describeEligibility } from '../../shared/eligibility.js';
@@ -9,6 +9,7 @@ import { fullName } from '../../shared/fields.js';
 import { post, patch } from '../lib/api.js';
 import { JDEditor } from '../components/JobDescription.jsx';
 import { CompanyLogo } from '../ui.jsx';
+import { fmtDeadline } from '../../shared/time.js';
 
 const QTYPES = [['text', 'Short answer'], ['textarea', 'Paragraph'], ['yesno', 'Yes / No'], ['select', 'Choose one'], ['number', 'Number'], ['url', 'Link']];
 const COMMON_Q = ['Preferred role', 'Are you ready to relocate?', 'Do you have a valid driving licence?', 'Can you ride a two-wheeler?', 'Current location (full address)', 'Do you have any backlogs?', 'Expected CTC', 'Notice / availability date'];
@@ -74,7 +75,7 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
         <Field label="Work mode"><select className="select" value={d.workMode || ''} onChange={set('workMode')}>{['On-site', 'Hybrid', 'Remote', 'Field'].map((x) => <option key={x}>{x}</option>)}</select></Field>
         <Field label="Openings"><input className="input" inputMode="numeric" value={d.openings || ''} onChange={set('openings')} /></Field>
         <Field label="Received on"><input className="input" type="date" value={d.received || ''} onChange={set('received')} /></Field>
-        <Field label="Apply by" hint="Applications close at the end of this day"><input className="input" type="date" value={d.deadline || ''} onChange={set('deadline')} /></Field>
+        <Field label="Apply by (IST)" hint={d.deadline ? `Applications close ${fmtDeadline(d.deadline)}. Leave the time empty for 11:59 pm.` : 'Leave the time empty to close at 11:59 pm'}><DeadlineInput value={d.deadline} onChange={(v) => setD({ ...d, deadline: v })} /></Field>
         <Field label="Drive date"><input className="input" type="date" value={d.driveDate || ''} onChange={set('driveDate')} /></Field>
         <Field label="Drive mode"><select className="select" value={d.mode || ''} onChange={set('mode')}><option value="">—</option>{['On campus', 'Virtual', 'At company office', 'Pool campus (other venue)'].map((x) => <option key={x}>{x}</option>)}</select></Field>
         <Field label="Venue / link"><input className="input" value={d.venue || ''} onChange={set('venue')} /></Field>

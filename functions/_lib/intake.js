@@ -5,6 +5,7 @@ import { get, put, cleanProfile, newStudent, studentIndex, rawByIds, assertUniqu
 import { mapHeaders, normReg, normEmail, last10, splitName, titleCase } from '../../shared/fields.js';
 import { checkEligibility } from '../../shared/eligibility.js';
 import { hasRoles, matchRoles, ROLE_QUESTION } from '../../shared/roles.js';
+import { isPast } from '../../shared/time.js';
 
 // Find the role answer: of the questions whose title mentions a role, the one whose answer matches the opportunity's roles best.
 export function formRoles(drive, answers) {
@@ -102,7 +103,7 @@ export async function formHook(env, request, driveId) {
   const r = readAnswers(b.answers, b.respondentEmail);
   r.responseId = String(b.responseId || '').slice(0, 200) || 'r' + rid();
   r.at = /^\d{4}-\d{2}-\d{2}T/.test(String(b.timestamp || '')) ? String(b.timestamp) : t;
-  r.late = drive.status !== 'Open' || (drive.deadline && drive.deadline < today());
+  r.late = drive.status !== 'Open' || (!!drive.deadline && isPast(drive.deadline, Date.parse(r.at) || Date.now()));
   r.roles = formRoles(drive, r.answers);
   const actor = 'Google Form';
 

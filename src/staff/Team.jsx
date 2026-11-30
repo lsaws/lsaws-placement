@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Icon, Chip, Modal, Field, useToast, confirm, Menu } from '../ui.jsx';
+import { Icon, Chip, Modal, Field, useToast, confirm, Menu, Person } from '../ui.jsx';
 import { post, patch, del } from '../lib/api.js';
 import { fmtDT, copy } from '../lib/format.js';
 
@@ -15,7 +15,7 @@ export default function Team() {
   return <>
     <PageHead title="Team & access" sub="People who can sign in to the placement side. Students sign in with their own registered email; they are not listed here."><button className="btn primary" onClick={() => setAdd({ role: 'officer' })}><Icon n="plus" />Add person</button></PageHead>
     <div className="card"><table className="tbl"><thead><tr><th>Person</th><th>Access</th><th>Status</th><th>Last sign-in</th><th /></tr></thead><tbody>
-      {st.team.map((u) => <tr key={u.email}><td><div className="who"><b>{u.name || u.email}</b><span>{u.email}</span></div></td><td>{ROLES[u.role]?.[0] || u.role}</td><td><Chip tone={u.status === 'active' ? 'ok' : 'bad'}>{u.status === 'active' ? 'Active' : 'Switched off'}</Chip>{u.mustChange && <span className="xs muted" style={{ marginLeft: 6 }}>temporary password</span>}</td><td className="small">{fmtDT(u.lastLogin)}</td>
+      {st.team.map((u) => <tr key={u.email}><td><Person name={u.name || u.email} sub={[u.designation, u.email, u.phone].filter(Boolean).join(' · ')} /></td><td>{ROLES[u.role]?.[0] || u.role}</td><td><Chip tone={u.status === 'active' ? 'ok' : 'bad'}>{u.status === 'active' ? 'Active' : 'Switched off'}</Chip>{u.mustChange && <span className="xs muted" style={{ marginLeft: 6 }}>temporary password</span>}</td><td className="small">{fmtDT(u.lastLogin)}</td>
         <td className="right">{u.email !== st.me.email && <Menu items={[
           ...Object.keys(ROLES).filter((r) => r !== u.role).map((r) => ({ label: `Make ${ROLES[r][0].toLowerCase()}`, icon: 'shield', fn: () => upd(u, { role: r }, 'Access changed') })),
           { label: 'Reset password', icon: 'key', fn: () => upd(u, { resetPassword: true }, 'Password reset') },

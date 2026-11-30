@@ -17,6 +17,7 @@ import { formHook, driveForm, intakeRoute } from '../_lib/intake.js';
 import { hasRoles, roleMode, maxRoles, validRoles, roleName, roleById } from '../../shared/roles.js';
 import { cleanUrl, cleanResumes } from '../../shared/resumes.js';
 import { mailRoute, notifyDrive, notifyRest } from '../_lib/mail.js';
+import { isPast } from '../../shared/time.js';
 
 const STAFF = ['admin', 'officer', 'viewer'];
 const isStaff = (u) => u && STAFF.includes(u.role);
@@ -56,6 +57,21 @@ async function authRoutes(env, request, seg, me) {
     return json({ settings: publicSettings(s), googleClientId: env.GOOGLE_CLIENT_ID || '', needsSetup: admins === 0, setupEnabled: !!env.SETUP_KEY });
   }
   if (action === 'me' && request.method === 'GET') return json({ user: userOut(me) });
+  // team member's own profile: name (users table) + designation and phone (kv 'profile:<email>')
+  if (action === 'profile' && request.method === 'PUT') {
+    if (!me) throw new HttpError(401, 'Sign in first');
+    if (me.role === 'student') throw new HttpError(403, 'Students edit their details on My profile');
+    const b = await readBody(request);
+    const name = String(b.name ?? me.name ?? '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!name) throw new HttpError(400, 'Enter your name');
+    const prof = { designation: String(b.designation || '').trim().slice(0, 80), phone: String(b.phone || '').replace(/[^\d+ -]/g, '').trim().slice(0, 20) };
+    await env.DB.batch([
+      env.DB.prepare('UPDATE users SET name=? WHERE email=?').bind(name, me.email),
+      env.DB.prepare('INSERT INTO kv(k,v,updated) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v,updated=excluded.updated').bind('profile:' + me.email, JSON.stringify(prof), now()),
+    ]);
+    await audit(env, me.email, 'profile.update', me.email);
+    return json({ user: { ...userOut(me), name }, profile: prof });
+  }
   if (request.method !== 'POST') throw new HttpError(405, 'Method not allowed');
   const b = await readBody(request);
   const ip = request.headers.get('cf-connecting-ip') || 'x';
@@ -150,9 +166,10 @@ function dataSelect(table, me) {
   return rawSelect(table);
 }
 async function bootstrap(env, me) {
-  const [settings, users, ...counts] = await Promise.all([
+  const [settings, users, profs, ...counts] = await Promise.all([
     getSettings(env),
     env.DB.prepare('SELECT email,name,role,student_id,status,pw IS NOT NULL AS haspw,must_change,created,last_login FROM users').raw(),
+    env.DB.prepare("SELECT substr(k,9),v FROM kv WHERE k LIKE 'profile:%'").raw(),
     ...DATA_TABLES.map((t) => env.DB.prepare(`SELECT COUNT(*) FROM ${t}`).raw()),
   ]);
   const accounts = {};
@@ -161,6 +178,8 @@ async function bootstrap(env, me) {
     if (role === 'student') accounts[sid] = { active: status === 'active', password: !!haspw, lastLogin: last };
     else team.push({ email, name, role, status, mustChange: !!mc, created, lastLogin: last, hasPassword: !!haspw });
   }
+  const pm = new Map(profs.map(([e, v]) => { try { return [e, JSON.parse(v)]; } catch { return [e, {}]; } }));
+  for (const t of team) Object.assign(t, { designation: pm.get(t.email)?.designation || '', phone: pm.get(t.email)?.phone || '' });
   return json({ me: userOut(me), settings, team, accounts, counts: Object.fromEntries(DATA_TABLES.map((t, i) => [t, counts[i][0][0]])), pageSize: 300 });
 }
 async function dataPage(env, me, table, url) {
@@ -651,7 +670,7 @@ async function staff(env, request, seg, me) {
     const cur = await getSettings(env), d = DEFAULT_SETTINGS(env);
     const out = { ...cur };
     for (const k of Object.keys(d)) if (k in b) out[k] = b[k];
-    out.orgName = String(out.orgName || d.orgName).slice(0, 120); out.shortName = String(out.shortName || d.shortName).slice(0, 20); out.unit = String(out.unit || '').slice(0, 60);
+    out.orgName = String(out.orgName || d.orgName).slice(0, 120); out.shortName = String(out.shortName || d.shortName).slice(0, 20); out.unit = String(out.unit || '').slice(0, 60); out.portalName = String(out.portalName || d.portalName).slice(0, 80);
     if (!/^#[0-9a-fA-F]{6}$/.test(out.accent)) out.accent = d.accent;
     const img = (v, label) => { if (!v) return; if (/^https:\/\/[^\s"'<>]{4,500}$/.test(v)) return; if (String(v).length > 700000 || !/^data:image\/(png|jpeg|svg\+xml|webp);base64,/.test(v)) throw new HttpError(400, `${label} must be a PNG, JPG, SVG or WebP under 500 KB, or an https:// link`); };
     img(out.logo, 'Logo'); img(out.icon, 'Icon'); img(out.loginImage, 'Sign-in photo');
@@ -688,7 +707,7 @@ async function staff(env, request, seg, me) {
 }
 
 /* ================= STUDENT PORTAL ================= */
-function deadlinePassed(d) { return d.deadline && d.deadline < today(); }
+function deadlinePassed(d) { return !!d.deadline && isPast(d.deadline); }
 function studentDriveView(d, me, app, elig) {
   const visible = ['Open', 'Applications closed', 'In progress', 'Completed'].includes(d.status);
   return {

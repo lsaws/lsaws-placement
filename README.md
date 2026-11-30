@@ -23,7 +23,9 @@ Built for Indian colleges and B-schools. Runs free on **Cloudflare Pages + D1**,
 - **Exports for companies**: pick the columns they asked for.
 - **Imports**: Google Form responses and past drives.
 - **Tracking pages**: offers register, companies with logos and HR contacts, schedule (with .ics export), reports for NAAC / NIRF and management, notices, correction requests, data-quality checks.
+- **Deadlines to the minute**: “Apply by” takes a date and an optional time (no time means 11:59 pm). Live countdowns turn amber and red as the deadline nears, and an opportunity left open after its deadline offers *Close applications* or *Extend by a day*. Every date and time is India Standard Time on every device.
 - **Administration**: roles (placement head, placement team, view-only), audit log, full JSON / Excel backups.
+- **My profile** for each team member: name, designation and phone (shown on Team & access), password, sign out, and the email connection.
 
 **For students**
 - Sign in with their registered email (password or Google).
@@ -33,6 +35,11 @@ Built for Indian colleges and B-schools. Runs free on **Cloudflare Pages + D1**,
 - Follow each round on a timeline, with an "Updated" marker when something changes.
 - Edit their own profile while it is unlocked, and request corrections when it is locked.
 
+**For everyone**
+- Light, dark or *Match my device* theme, chosen on My profile and remembered on that device.
+- A small live India-time clock in the top bar (under the logo for students).
+- The portal name (default “<short name> Placement Management Portal”) is set in Settings → Brand or with the `PORTAL_NAME` variable.
+
 | | |
 |---|---|
 | ![Students](docs/screenshots/students.png) | ![Eligibility rules](docs/screenshots/eligibility-rules.png) |
@@ -40,6 +47,7 @@ Built for Indian colleges and B-schools. Runs free on **Cloudflare Pages + D1**,
 | ![Student view of a job description](docs/screenshots/student-job-description.png) | ![Student applications](docs/screenshots/student-applications.png) |
 | ![Check and publish](docs/screenshots/publish-preview.png) | ![Roles in one opportunity](docs/screenshots/roles.png) |
 | ![Google Form connection](docs/screenshots/google-form.png) | ![Overview](docs/screenshots/overview.png) |
+| ![My profile with theme, password and sign out](docs/screenshots/profile.png) | ![Dark theme](docs/screenshots/dark-theme.png) |
 
 ## Get started
 
