@@ -13,6 +13,10 @@ import { FIELDS, normReg, normEmail, last10, fullName, profileCompleteness } fro
 import { checkEligibility } from '../../shared/eligibility.js';
 import { stageList, isClosed, ACTIVE_OFFER, OFFER_STATUS, PLACEMENT_STATUS, DRIVE_STATUS, CLOSED_OUTCOMES } from '../../shared/stages.js';
 import { cleanStructure } from '../../shared/structure.js';
+import { formHook, driveForm, intakeRoute } from '../_lib/intake.js';
+import { hasRoles, roleMode, maxRoles, validRoles, roleName, roleById } from '../../shared/roles.js';
+import { cleanUrl, cleanResumes } from '../../shared/resumes.js';
+import { mailRoute, notifyDrive, notifyRest } from '../_lib/mail.js';
 
 const STAFF = ['admin', 'officer', 'viewer'];
 const isStaff = (u) => u && STAFF.includes(u.role);
@@ -135,13 +139,14 @@ async function authRoutes(env, request, seg, me) {
 // Data loads in pages: bootstrap sends settings, team and counts; the browser then fetches each table
 // in pages of up to 300 records, in parallel. Every request stays far inside the 10 ms CPU budget,
 // however large the database grows. Records are assembled as JSON text by SQLite (no parse/stringify here).
-const DATA_TABLES = ['students', 'drives', 'apps', 'offers', 'companies', 'notices', 'requests'];
+const DATA_TABLES = ['students', 'drives', 'apps', 'offers', 'companies', 'notices', 'requests', 'intake'];
 function dataSelect(table, me) {
   if (table === 'students' && me.role === 'viewer') {
     const mask = (k) => `'$.${k}', CASE WHEN coalesce(json_extract(data,'$.${k}'),'')='' THEN '' ELSE '••••'||substr(json_extract(data,'$.${k}'),-4) END`;
     return `json_set(data,'$.id',id,${['aadhaar', 'pan', 'passport'].map(mask).join(',')})`;
   }
   if (table === 'requests') return "json_set(data,'$.id',id,'$.studentId',student_id)";
+  if (table === 'intake') return "json_set(data,'$.id',id,'$.driveId',drive_id)";
   return rawSelect(table);
 }
 async function bootstrap(env, me) {
@@ -352,6 +357,9 @@ async function driveRoutes(env, request, seg, me, settings) {
   const drive = await get(env, 'drives', id);
   if (!drive) throw new HttpError(404, 'Opportunity not found');
 
+  if (seg[2] === 'form' && m === 'POST') return driveForm(env, request, drive, me);
+  if (seg[2] === 'notify' && m === 'POST') return notifyDrive(env, request, drive, me, new URL(request.url).origin);
+  if (seg[2] === 'notify-rest' && m === 'POST') return notifyRest(env, drive, me, new URL(request.url).origin);
   if (seg[2] === 'applicants' && m === 'POST') {
     // add students (team-sourced) or import rows
     const b = await readBody(request);
@@ -411,7 +419,7 @@ async function driveRoutes(env, request, seg, me, settings) {
   if (m === 'DELETE') {
     needAdmin(me);
     const sids = (await env.DB.prepare('SELECT student_id FROM apps WHERE drive_id=?').bind(id).all()).results.map((r) => r.student_id);
-    await batchRun(env, [env.DB.prepare('DELETE FROM drives WHERE id=?').bind(id), env.DB.prepare('DELETE FROM apps WHERE drive_id=?').bind(id), env.DB.prepare("DELETE FROM offers WHERE drive_id=? AND json_extract(data,'$.auto')=1 AND json_extract(data,'$.status')='Offered'").bind(id)]);
+    await batchRun(env, [env.DB.prepare('DELETE FROM drives WHERE id=?').bind(id), env.DB.prepare('DELETE FROM apps WHERE drive_id=?').bind(id), env.DB.prepare("DELETE FROM offers WHERE drive_id=? AND json_extract(data,'$.auto')=1 AND json_extract(data,'$.status')='Offered'").bind(id), env.DB.prepare('DELETE FROM intake WHERE drive_id=?').bind(id)]);
     await syncPlacement(env, sids);
     await audit(env, me.email, 'drive.delete', `${drive.companyName} ${drive.role}`);
     return json({ ok: true });
@@ -428,7 +436,7 @@ async function appRoutes(env, request, seg, me) {
     const ids = (b.ids || []).filter((x) => ID_RE.test(x)).slice(0, 3000);
     // light read: no record parsing
     const light = [];
-    for (const c of chunk(ids, 90)) for (const [aid, did, sid, stage] of await env.DB.prepare(`SELECT id, drive_id, student_id, json_extract(data,'$.stage') FROM apps WHERE id IN (${c.map(() => '?').join(',')})`).bind(...c).raw()) light.push({ id: aid, driveId: did, studentId: sid, stage });
+    for (const c of chunk(ids, 90)) for (const [aid, did, sid, stage, role] of await env.DB.prepare(`SELECT id, drive_id, student_id, json_extract(data,'$.stage'), json_extract(data,'$.role') FROM apps WHERE id IN (${c.map(() => '?').join(',')})`).bind(...c).raw()) light.push({ id: aid, driveId: did, studentId: sid, stage, role: 'role' in b ? String(b.role || '') : role || '' });
     const drives = new Map((await all(env, 'drives')).map((x) => [x.id, x]));
     const t = now();
     if (b.remove) {
@@ -448,9 +456,13 @@ async function appRoutes(env, request, seg, me) {
     }
     if ('attendance' in b) { sets.push("'$.attendance', ?"); vals.push(String(b.attendance || '').slice(0, 60)); }
     if ('remarks' in b) { sets.push("'$.remarks', ?"); vals.push(String(b.remarks || '').slice(0, 1000)); }
+    if ('role' in b) {
+      for (const a of light) { const d = drives.get(a.driveId); if (b.role && !roleById(d, b.role)) throw new HttpError(400, `That role is not part of ${d?.companyName || 'this opportunity'}`); }
+      sets.push("'$.role', ?"); vals.push(String(b.role || ''));
+    }
     if (!sets.length) throw new HttpError(400, 'Nothing to change');
     // only touch apps whose stage actually changes (keeps history clean)
-    const target = b.stage ? light.filter((a) => a.stage !== b.stage || 'attendance' in b || 'remarks' in b) : light;
+    const target = b.stage ? light.filter((a) => a.stage !== b.stage || 'attendance' in b || 'remarks' in b || 'role' in b) : light;
     const stageIds = b.stage ? new Set(light.filter((a) => a.stage !== b.stage).map((a) => a.id)) : new Set();
     const stmts = [];
     if (b.stage) {
@@ -473,6 +485,8 @@ async function appRoutes(env, request, seg, me) {
   const d = await get(env, 'drives', a.driveId);
   if (b.stage) { if (![...stageList(d), ...CLOSED_OUTCOMES].includes(b.stage)) throw new HttpError(400, 'Unknown stage'); moveStage(a, b.stage, me.email, b.note); }
   for (const k of ['attendance', 'remarks', 'feedback', 'interviewAt']) if (k in b) a[k] = String(b[k] || '').slice(0, 2000);
+  if ('role' in b) { if (b.role && !roleById(d, b.role)) throw new HttpError(400, 'Unknown role'); a.role = b.role || ''; if (a.role && !(a.roles || []).includes(a.role)) a.roles = [...(a.roles || []), a.role]; }
+  if ('roles' in b) { a.roles = validRoles(d, b.roles); if (a.role && !a.roles.includes(a.role)) a.role = a.roles[0] || ''; if (!a.role) a.role = a.roles[0] || ''; }
   a.updated = now();
   await put(env, 'apps', a);
   const sids = await afterAppChange(env, a, d, me.email);
@@ -628,6 +642,8 @@ async function staff(env, request, seg, me) {
     await audit(env, me.email, 'request.' + rec.status.toLowerCase(), id);
     return rawJson({ request: rec }, { students: b.unlock ? await rawByIds(env, 'students', [r.student_id]) : null });
   }
+  if (top === 'mail') return mailRoute(env, request, me);
+  if (top === 'intake' && m === 'PATCH') { needWriter(me); return intakeRoute(env, request, seg[1], me); }
   if (top === 'team') return teamRoutes(env, request, seg, me);
   if (top === 'settings' && m === 'PUT') {
     needAdmin(me);
@@ -681,11 +697,12 @@ function studentDriveView(d, me, app, elig) {
     status: d.status, stages: stageList(d), questions: d.questions || [], eligibility: { ...(d.eligibility || {}), include: [], exclude: [] }, rounds: d.rounds || {},
     open: d.status === 'Open' && !deadlinePassed(d), eligible: elig.ok, reasons: elig.reasons, visible,
     allowWithdraw: d.allowWithdraw !== false,
+    roles: (d.roles || []).map(({ id, name, ctc, openings, note }) => ({ id, name, ctc, openings, note })), roleMode: roleMode(d), maxRoles: maxRoles(d),
   };
 }
 function studentAppView(a, d) {
   const show = d?.showStatus !== false;
-  return { id: a.id, driveId: a.driveId, created: a.created, source: a.source, answers: a.answers || {}, stage: show ? a.stage : (isClosed(a.stage) && a.stage === 'Withdrawn' ? 'Withdrawn' : 'Applied'), hidden: !show, history: show ? (a.history || []).map((h) => ({ stage: h.stage, at: h.at })) : [], attendance: show ? a.attendance : '' };
+  return { id: a.id, driveId: a.driveId, created: a.created, source: a.source, answers: a.answers || {}, stage: show ? a.stage : (isClosed(a.stage) && a.stage === 'Withdrawn' ? 'Withdrawn' : 'Applied'), hidden: !show, history: show ? (a.history || []).map((h) => ({ stage: h.stage, at: h.at })) : [], attendance: show ? a.attendance : '', roles: a.roles || [], role: show ? (a.role || '') : ((a.roles || [])[0] || ''), resumeUrl: a.resumeUrl || '', resumeLabel: a.resumeLabel || '' };
 }
 async function portal(env, me) {
   const s = await get(env, 'students', me.student_id);
@@ -726,6 +743,20 @@ async function studentApi(env, request, seg, me) {
   const s = await get(env, 'students', me.student_id);
   if (!s) throw new HttpError(404, 'Student record not found');
   const settings = await getSettings(env);
+  if (top === 'resumes' && m === 'PUT') {
+    const b = await readBody(request);
+    s.resumes = cleanResumes(b.resumes);
+    let note = '';
+    if (b.main !== undefined) {
+      const url = cleanUrl(b.main);
+      const canMain = settings.profileEditOpen && !s.locked && (settings.studentEditable || []).includes('resumeUrl');
+      if (url && url !== s.resumeUrl) { if (!canMain) throw new HttpError(403, 'Your main resume is locked by the placement cell. You can still keep other versions and pick them when applying.'); s.resumeUrl = url; s.verified = false; note = 'main resume'; }
+    }
+    s.updated = now();
+    await put(env, 'students', s);
+    await audit(env, me.email, 'student.resumes', s.regNo, `${s.resumes.length} saved${note ? ', changed ' + note : ''}`);
+    return json(await portal(env, me));
+  }
   if (top === 'profile' && m === 'PATCH') {
     if (!settings.profileEditOpen) throw new HttpError(403, 'Profile editing is closed by the placement cell right now');
     if (s.locked) throw new HttpError(403, 'Your profile is locked by the placement cell. Use "Request a correction" to ask for changes.');
@@ -746,12 +777,37 @@ async function studentApi(env, request, seg, me) {
     if (deadlinePassed(d)) throw new HttpError(400, 'The deadline for this opportunity has passed');
     const ex = await env.DB.prepare('SELECT id,data FROM apps WHERE drive_id=? AND student_id=?').bind(d.id, s.id).first();
     const prev = ex ? { ...parse(ex), id: ex.id } : null;
-    if (prev && prev.stage !== 'Withdrawn') throw new HttpError(409, 'You have already applied');
-    const offers = (await env.DB.prepare('SELECT data FROM offers WHERE student_id=?').bind(s.id).all()).results.map(parse).filter((o) => o && ACTIVE_OFFER.includes(o.status)).length;
-    const el = checkEligibility(s, d.eligibility, { offers, drive: d });
-    if (!el.ok) throw new HttpError(403, 'Not eligible: ' + el.reasons.join('; '));
-    if (settings.requireCompleteProfile) { const c = profileCompleteness(s); if (c.pct < 100) throw new HttpError(400, 'Complete your profile first. Missing: ' + c.missing.join(', ')); }
     const b = await readBody(request);
+    if (prev && prev.stage !== 'Withdrawn') {
+      // already applied: while applications are open the student may change the role choice and/or the resume sent
+      if (!b.changeRoles && !b.changeResume) throw new HttpError(409, 'You have already applied');
+      if (isClosed(prev.stage)) throw new HttpError(400, 'This application is closed');
+      const notes = [];
+      if (b.changeRoles) {
+        if (!hasRoles(d)) throw new HttpError(400, 'This opportunity has no roles to choose');
+        const ids = validRoles(d, b.roles);
+        if (!ids.length) throw new HttpError(400, 'Choose a role');
+        prev.roles = ids; if (!ids.includes(prev.role)) prev.role = ids[0];
+        notes.push('changed role choice: ' + ids.map((x) => roleName(d, x)).join(' > '));
+      }
+      if (b.changeResume) {
+        const url = cleanUrl(b.resumeUrl);
+        if (!url) throw new HttpError(400, 'Paste a full resume link starting with https://');
+        prev.resumeUrl = url; prev.resumeLabel = String(b.resumeLabel || '').slice(0, 60);
+        notes.push('changed resume' + (prev.resumeLabel ? ': ' + prev.resumeLabel : ''));
+      }
+      prev.updated = now();
+      prev.history = [...(prev.history || []), { stage: prev.stage, at: now(), by: me.email, note: notes.join('; ') }];
+      await put(env, 'apps', prev);
+      await audit(env, me.email, 'student.app-change', `${d.companyName} ${d.role}`, `${s.regNo}: ${notes.join('; ')}`);
+      return json(await portal(env, me));
+    }
+    const chosenCv = cleanUrl(b.resumeUrl);
+    if (b.resumeUrl && !chosenCv) throw new HttpError(400, 'The resume link must be a full link starting with https://');
+    const offers = (await env.DB.prepare('SELECT data FROM offers WHERE student_id=?').bind(s.id).all()).results.map(parse).filter((o) => o && ACTIVE_OFFER.includes(o.status)).length;
+    const el = checkEligibility({ ...s, resumeUrl: s.resumeUrl || chosenCv }, d.eligibility, { offers, drive: d });
+    if (!el.ok) throw new HttpError(403, 'Not eligible: ' + el.reasons.join('; '));
+    if (settings.requireCompleteProfile) { const c = profileCompleteness({ ...s, resumeUrl: s.resumeUrl || chosenCv }); if (c.pct < 100) throw new HttpError(400, 'Complete your profile first. Missing: ' + c.missing.join(', ')); }
     const answers = {};
     for (const q of d.questions || []) {
       const v = String(b.answers?.[q.id] ?? '').trim().slice(0, 2000);
@@ -759,9 +815,14 @@ async function studentApi(env, request, seg, me) {
       answers[q.id] = v;
     }
     const snapshot = Object.fromEntries(FIELDS.filter((f) => !f.sensitive).map((f) => [f.key, s[f.key] ?? '']));
+    const roleIds = hasRoles(d) ? validRoles(d, b.roles) : [];
+    if (hasRoles(d) && !roleIds.length) throw new HttpError(400, roleMode(d) === 'multi' ? 'Choose at least one role' : 'Choose a role');
     let a;
     if (prev) { a = prev; moveStage(a, stageList(d).includes('Applied') ? 'Applied' : stageList(d)[0], me.email, 're-applied'); a.answers = answers; a.snapshot = snapshot; a.source = 'student'; }
     else a = newApp(d, s.id, undefined, 'student', me.email, { answers, snapshot });
+    if (roleIds.length) { a.roles = roleIds; a.role = roleIds[0]; }
+    // the resume sent with this application (kept even if the profile resume changes later)
+    a.resumeUrl = chosenCv || s.resumeUrl || ''; a.resumeLabel = chosenCv && chosenCv !== s.resumeUrl ? String(b.resumeLabel || 'Uploaded for this application').slice(0, 60) : 'Main resume';
     await put(env, 'apps', a);
     if (settings.lockOnApply && !s.locked) { s.locked = true; s.updated = now(); await put(env, 'students', s); }
     await audit(env, me.email, 'student.apply', `${d.companyName} ${d.role}`, s.regNo);
@@ -821,6 +882,7 @@ async function handle(context) {
     const email = await readSession(env, request);
     const me = await loadUser(env, email);
     if (seg[0] === 'auth') return await authRoutes(env, request, seg, me);
+    if (seg[0] === 'hooks' && seg[1] === 'form') return await formHook(env, request, seg[2]);
     if (!me) throw new HttpError(401, 'Please sign in');
     if (me.must_change && !(seg[0] === 'auth')) {
       // allow portal/bootstrap reads so the UI can show the change-password screen

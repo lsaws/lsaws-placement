@@ -128,7 +128,17 @@ export function Menu({ items, label = 'Actions', icon = 'more' }) {
 export function useSort(initial) {
   const [sort, setSort] = useState(initial);
   const th = (label, key, cls = '') => <th className={`sort ${cls}`} onClick={() => setSort((s) => ({ key, dir: s.key === key && s.dir === 'asc' ? 'desc' : 'asc' }))} aria-sort={sort.key === key ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}>{label}{sort.key === key ? (sort.dir === 'asc' ? ' ↑' : ' ↓') : ''}</th>;
-  return [sort, th];
+  return [sort, th, setSort];
+}
+// Visible 'Sort by' control. options: [{ k, dir, l }]. Column-header clicks still work; they show as 'Custom'.
+export function SortMenu({ options, sort, onChange }) {
+  const v = `${sort.key}:${sort.dir}`;
+  const known = options.some((o) => `${o.k}:${o.dir}` === v);
+  return <label className="sortmenu"><Icon n="filter" size={14} /><span className="muted">Sort</span>
+    <select value={known ? v : ''} onChange={(e) => { const [key, dir] = e.target.value.split(':'); if (key) onChange({ key, dir }); }} aria-label="Sort by">
+      {!known && <option value="">By column</option>}
+      {options.map((o) => <option key={`${o.k}:${o.dir}`} value={`${o.k}:${o.dir}`}>{o.l}</option>)}
+    </select></label>;
 }
 export function sortRows(rows, sort, getters = {}) {
   const g = getters[sort.key] || ((r) => r[sort.key]);
@@ -165,7 +175,14 @@ export function stageTone(drive, s) {
   if (isClosed(s)) return 'bad';
   if (reachedOffer(drive, s)) return 'ok';
   const l = stageList(drive), i = l.indexOf(s);
-  return i <= 1 ? 'brand' : 'info';
+  if (i <= 1) return 'info';
+  return /shortlist/i.test(s) ? 'warn' : 'purple';
+}
+// Clickable summary cards that double as a quick filter (e.g. All / Placed / Unplaced)
+export function QuickCards({ items, value, onChange }) {
+  return <div className="qcards" role="group">{items.map((t) => <button key={t.k} type="button" className={value === t.k ? 'on' : ''} aria-pressed={value === t.k} onClick={() => onChange(t.k)}>
+    <span className="ql"><i className="dot" style={{ color: t.dot || 'var(--rule-2)' }} />{t.l}</span><b>{t.n ?? 0}</b>
+  </button>)}</div>;
 }
 export function Rail({ drive, stage, history = [], title }) {
   const l = stageList(drive);
@@ -310,4 +327,15 @@ export function TagInput({ value = [], onChange, placeholder = 'Type and press E
     <input value={t} list={listId} onChange={(e) => { const v = e.target.value; if (/[,;]$/.test(v)) add(v.slice(0, -1)); else setT(v); }} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(t); } if (e.key === 'Backspace' && !t && value.length) onChange(value.slice(0, -1)); }} onBlur={() => t && add(t)} placeholder={value.length ? '' : placeholder} />
     <datalist id={listId}>{suggestions.filter((x) => !value.includes(x)).map((x) => <option key={x} value={x} />)}</datalist>
   </div>;
+}
+
+/* ---------- v1.5 building blocks ---------- */
+const ini = (t) => String(t || '?').split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase();
+// Name cell with an initials avatar (tables)
+export function Person({ name, sub, onName }) {
+  return <div className="person"><span className="pav" aria-hidden="true">{ini(name)}</span><div className="who" style={{ minWidth: 0 }}>{onName ? <b><button type="button" className="linkish" onClick={onName}>{name || '—'}</button></b> : <b className="trunc">{name || '—'}</b>}{sub && <span className="trunc">{sub}</span>}</div></div>;
+}
+// Number card with a tinted icon square (Tabler-style)
+export function Stat({ v, l, s, icon = 'chart', tone = '' }) {
+  return <div className="stat"><span className={`sic ${tone}`}><Icon n={icon} size={18} /></span><div style={{ minWidth: 0 }}><div className="v">{v}</div><div className="l">{l}</div>{s ? <div className="s">{s}</div> : null}</div></div>;
 }

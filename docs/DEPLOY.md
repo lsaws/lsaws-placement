@@ -83,12 +83,15 @@ Pages project → **Custom domains** → e.g. `placements.seim.edu.in` or `seim.
 Share the link with: *Open the link → **First-time student** → your registered email, university register number and mobile number → choose a password.* All three must match the master record. Forgot password: Students → the student → **⋯** → **Reset password** gives a one-time temporary password.
 
 ## Finding your way around
-- **Batch selector** (top of the sidebar) scopes Students, Opportunities, Overview and Reports to one batch, or all batches.
+- **Batch selector** (top bar, right) scopes Students, Opportunities, Overview and Reports to one batch, or all batches.
 - **Search** (`Ctrl K` / `⌘ K`) jumps to any student, opportunity, company or page. The sidebar collapses with its edge handle or the `[` key.
 - **Export** on every list gives **Excel** or **JSON**; **Import** accepts **Excel, CSV or JSON**.
 
 ## Daily work
-- **New opportunity**: details → **Job description** (skills, about the company, responsibilities, who should apply, pay & perks, timings, documents, reporting; formatting toolbar, Tidy paste, Preview) → **Eligibility** (programme, major/minor, minimum X / XII / UG / current-programme %, backlogs, UG degree, gender, batch, placed-student rule; live eligible list) → **Selection rounds** (LS Forge defaults, templates, round library) → **Application questions** → **Publish to students**.
+- **New opportunity**: details → **Job description** (skills, about the company, responsibilities, who should apply, pay & perks, timings, documents, reporting; formatting toolbar, Tidy paste, Preview) → **Eligibility** (programme, major/minor, minimum X / XII / UG / current-programme %, backlogs, UG degree, gender, batch, placed-student rule; live eligible list) → **Selection rounds** (LS Forge defaults, templates, round library) → **Roles** (optional: several positions in one drive; students choose one or rank several) → **Application questions** → **Publish to students**, which first shows **Check and publish**: the student view, how many qualify, warnings, and optional email boxes (unticked by default).
+- **Email students (optional)**: each team member connects their own Google account once in **Settings & data → My email** (copy the script → script.google.com → run *authorize* → Deploy as *Web app*, Execute as *Me*, access *Anyone* → paste the /exec link → Connect, which sends a test email). College Google accounts send to about 1,500 people a day; any over the limit wait behind a *Send the rest now* button. If *Anyone* isn't offered, the college's Google admin has blocked public web apps.
+- **Google Form applications**: opportunity → **Google Form** tab → **Set up a Google Form** → copy the script → in the form, ⋮ → Apps Script → paste → run *setUp* → allow. setUp adds register number, name, mobile, an optional resume link and (with roles) the role question, and turns on verified email collection. Responses arrive by themselves; unmatched ones wait in the form inbox.
+- **Share**: the opportunity's **Share** button builds a WhatsApp / email message with the portal and form links.
 - **After each round**: opportunity → **Update round results** → paste the company's list (register numbers, emails, mobiles or names) → choose the round → optionally close out everyone else at the previous round.
 - **Selected = offer**: reaching *Selected* records an offer and marks the student Placed. Add CTC, joining date and offer letter in **Offers**.
 - **Company wants profiles**: **Add candidates** → **Export for company** (choose columns; Excel or JSON).
@@ -118,5 +121,7 @@ functions/_lib/             sessions & crypto, settings defaults (from variables
 shared/                     field schema, academic structure, eligibility engine, stages (server + browser)
 src/                        React app: auth/, staff/, student/, components/, lib/
 public/                     _redirects (app routing), _headers (security headers), favicon
+functions/_lib/intake.js    Google Form responses → candidates / form inbox
+functions/_lib/mail.js      optional opportunity emails through the publisher's own Apps Script
 ```
 Sign-in: PBKDF2 password hashes, signed HttpOnly session cookie (14 days), optional Google sign-in, attempt limiting on sign-in and activation.

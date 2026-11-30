@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Chip, Empty, Icon } from '../ui.jsx';
+import { Chip, Empty, Icon, Stat } from '../ui.jsx';
 import { ACTIVE_OFFER, stageList, isClosed, reachedOffer } from '../../shared/stages.js';
 import { fullName } from '../../shared/fields.js';
 import { fmtShort, lpa, daysLeft, todayISO, ratio } from '../lib/format.js';
@@ -61,6 +61,18 @@ export default function Dashboard() {
   const recentOffers = [...st.offers].filter((o) => ACTIVE_OFFER.includes(o.status)).sort((a, b) => String(b.offerDate || b.created).localeCompare(String(a.offerDate || a.created))).slice(0, 6);
   const openReq = st.requests.filter((r) => r.status === 'Open').length;
   const incomplete = st.students.filter((s) => !s.resumeUrl).length;
+  const recent = useMemo(() => {
+    const since = new Date(Date.now() - 24 * 3600e3).toISOString();
+    const m = new Map(); let n = 0; const src = {};
+    for (const a of st.apps) {
+      if (String(a.created || '') < since) continue;
+      n++; src[a.source || 'team'] = (src[a.source || 'team'] || 0) + 1;
+      m.set(a.driveId, (m.get(a.driveId) || 0) + 1);
+    }
+    return { n, src, by: [...m.entries()].map(([id, c]) => ({ d: st.dById.get(id), c })).filter((x) => x.d).sort((x, y) => y.c - x.c).slice(0, 6) };
+  }, [st.apps, st.dById]);
+  const inbox = useMemo(() => { const m = new Map(); (st.intake || []).forEach((x) => m.set(x.driveId, (m.get(x.driveId) || 0) + 1)); return [...m.entries()]; }, [st.intake]);
+  const inboxN = (st.intake || []).length;
 
   if (!st.students.length) return <>
     <PageHead title={`${st.settings.shortName} placement overview`} />
@@ -72,13 +84,14 @@ export default function Dashboard() {
       {st.canWrite && <button className="btn primary" onClick={() => nav('/staff/opportunities')}><Icon n="plus" />New opportunity</button>}
     </PageHead>
     <div className="stats">
-      <div className="stat"><div className="v">{p.rate}%</div><div className="l">placed</div><div className="s">{p.placed} of {p.interested} seeking placement</div></div>
-      <div className="stat"><div className="v">{p.offers}</div><div className="l">active offers</div></div>
-      <div className="stat"><div className="v">{p.highest ? p.highest : '—'}</div><div className="l">highest CTC (LPA)</div></div>
-      <div className="stat"><div className="v">{p.avg || '—'}</div><div className="l">average CTC (LPA)</div><div className="s">median {p.median || '—'}</div></div>
-      <div className="stat"><div className="v">{open.length}</div><div className="l">open opportunities</div><div className="s">{st.drives.length} in total</div></div>
+      <Stat icon="check" tone="ok" v={`${p.rate}%`} l="placed" s={`${p.placed} of ${p.interested} seeking placement`} />
+      <Stat icon="award" tone="info" v={p.offers} l="active offers" />
+      <Stat icon="up" tone="purple" v={p.highest || '—'} l="highest CTC (LPA)" />
+      <Stat icon="chart" tone="warn" v={p.avg || '—'} l="average CTC (LPA)" s={`median ${p.median || '—'}`} />
+      <Stat icon="brief" v={open.length} l="open opportunities" s={`${st.drives.length} in total`} />
     </div>
-    {(openReq > 0 || neverApplied > 0 || incomplete > 0) && <div className="row wrap mb">
+    {(openReq > 0 || neverApplied > 0 || incomplete > 0 || inboxN > 0) && <div className="row wrap mb">
+      {inboxN > 0 && <button className="btn" onClick={() => nav(inbox.length === 1 ? `/staff/opportunities/${inbox[0][0]}?tab=form` : '/staff/opportunities')}><Icon n="inbox" />{inboxN} Google Form {inboxN === 1 ? 'response needs' : 'responses need'} a decision</button>}
       {openReq > 0 && <button className="btn" onClick={() => nav('/staff/requests')}><Icon n="inbox" />{openReq} correction {openReq === 1 ? 'request' : 'requests'} waiting</button>}
       {neverApplied > 0 && <Chip tone="warn">{neverApplied} unplaced students have not applied anywhere yet</Chip>}
       {incomplete > 0 && <Chip tone="warn">{incomplete} profiles have no resume link</Chip>}
@@ -88,6 +101,10 @@ export default function Dashboard() {
       <div className="card pad"><h3>Placement rate by major</h3>{bySpec.length ? <Bars rows={bySpec} fmt={(v) => `${v}%`} max={100} /> : <p className="muted">—</p>}</div>
       <div className="card pad"><h3>Closing soon</h3>{closing.length ? closing.map((d) => { const n = daysLeft(d.deadline); const c = (st.appsByDrive.get(d.id) || []).length; return <div key={d.id} className="list-row click" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role} · {c} applied</div></div><Chip tone={n <= 1 ? 'bad' : n <= 3 ? 'warn' : ''}>{n === 0 ? 'Today' : `${n} days`}</Chip></div>; }) : <p className="muted small">No open opportunity has a deadline coming up.</p>}</div>
       <div className="card pad"><h3>Upcoming drives</h3>{upcoming.length ? upcoming.map((d) => <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role} · {d.mode || d.venue || ''}</div></div><span className="small tnum">{fmtShort(d.driveDate)}</span><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></div>) : <p className="muted small">No drive dates ahead. Add them on each opportunity.</p>}</div>
+      <div className="card pad"><h3>New applications, last 24 hours</h3>{recent.n ? <>
+        <div className="row wrap mb8"><b className="serif" style={{ fontSize: 28 }}>{recent.n}</b><span className="small muted">{Object.entries(recent.src).map(([k, v]) => `${v} ${{ student: 'on the portal', form: 'by Google Form', team: 'added by the team', import: 'imported' }[k] || k}`).join(', ')}</span></div>
+        {recent.by.map(({ d, c }) => <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/staff/opportunities/${d.id}`)}><div className="grow trunc"><b>{d.companyName}</b> <span className="small muted">{d.role}</span></div><span className="small">{c}</span></div>)}
+      </> : <p className="muted small" style={{ margin: 0 }}>No new applications since this time yesterday.</p>}</div>
       <div className="card pad" style={{ gridColumn: '1 / -1' }}><h3>Latest offers</h3>{recentOffers.length ? <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Student</th><th>Company</th><th>Role</th><th className="num">CTC</th><th>Date</th></tr></thead><tbody>{recentOffers.map((o) => { const s = st.sById.get(o.studentId); return <tr key={o.id}><td><b>{s ? fullName(s) : '—'}</b> <span className="xs muted">{s?.regNo}</span></td><td>{o.company}</td><td>{o.role}</td><td className="num">{lpa(o.ctc)}</td><td>{fmtShort(o.offerDate)}</td></tr>; })}</tbody></table></div> : <p className="muted small">Offers appear here as candidates reach “Selected”.</p>}</div>
     </div>
   </>;

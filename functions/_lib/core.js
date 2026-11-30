@@ -25,6 +25,8 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY,v TEXT NOT NULL,updated TEXT)`,
   `CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY AUTOINCREMENT,ts TEXT,actor TEXT,action TEXT,target TEXT,detail TEXT)`,
   `CREATE INDEX IF NOT EXISTS audit_ts ON audit(ts)`,
+  `CREATE TABLE IF NOT EXISTS intake(id TEXT PRIMARY KEY,drive_id TEXT NOT NULL,data TEXT NOT NULL,updated TEXT)`,
+  `CREATE INDEX IF NOT EXISTS intake_drive ON intake(drive_id)`,
   `CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY,mime TEXT,data TEXT NOT NULL,updated TEXT)`,
 ];
 let schemaReady = false;

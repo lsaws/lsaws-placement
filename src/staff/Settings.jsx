@@ -9,16 +9,18 @@ import { fmtDT, todayISO } from '../lib/format.js';
 import { downloadXlsx, readSheets, readAny, downloadJson } from '../lib/sheets.js';
 import { parseWorkbook } from '../lib/workbook.js';
 import { runWorkbookImport, runRestore } from '../lib/importRun.js';
+import MailSetup from './MailSetup.jsx';
 
 export default function Settings({ onBrand }) {
   const st = useStore();
-  const [tab, setTab] = useState(st.isAdmin ? 'brand' : 'data');
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get('tab') || (st.isAdmin ? 'brand' : 'data'));
   return <>
     <PageHead title="Settings & data" sub={st.isAdmin ? 'Branding, student portal rules, imports and backups.' : 'Imports and exports. Other settings are managed by the placement head.'} />
-    <Tabs value={tab} onChange={setTab} tabs={[st.isAdmin && { k: 'brand', l: 'Branding' }, st.isAdmin && { k: 'portal', l: 'Student portal' }, st.canWrite && { k: 'data', l: 'Data & import' }, st.isAdmin && { k: 'audit', l: 'Audit log' }].filter(Boolean)} />
+    <Tabs value={tab} onChange={setTab} tabs={[st.isAdmin && { k: 'brand', l: 'Branding' }, st.isAdmin && { k: 'portal', l: 'Student portal' }, st.canWrite && { k: 'data', l: 'Data & import' }, st.canWrite && { k: 'mail', l: 'My email' }, st.isAdmin && { k: 'audit', l: 'Audit log' }].filter(Boolean)} />
     {tab === 'brand' && <Brand onBrand={onBrand} />}
     {tab === 'portal' && <Portal />}
     {tab === 'data' && <Data />}
+    {tab === 'mail' && <MailSetup />}
     {tab === 'audit' && <Audit />}
   </>;
 }

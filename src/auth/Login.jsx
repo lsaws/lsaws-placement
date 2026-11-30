@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { post } from '../lib/api.js';
 import { useAuth } from '../main.jsx';
 import { Field, Seg, Img, useToast } from '../ui.jsx';
+import { APP_VERSION } from '../version.js';
 
 function GoogleButton({ clientId, onCredential }) {
   const ref = useRef();
@@ -54,7 +55,7 @@ export default function Login() {
         </div>
         <p>Students apply to placement opportunities and follow each selection round. The placement team keeps the master record, the drives and the offers in one place.</p>
       </div>
-      <div style={{ fontSize: 12, opacity: .8 }}>{s.address ? `${s.address} · ` : ''}Built by LSAWS · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>Source code</a></div>
+      <div style={{ fontSize: 12, opacity: .8 }}>{s.address ? `${s.address} · ` : ''}Built by LSAWS · v{APP_VERSION} · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>Source code</a></div>
     </section>
     <section className="auth-form">
       <form className="auth-box" onSubmit={submit}>

@@ -117,6 +117,7 @@ export function maskSensitive(s) {
 }
 
 /* ---------- drives ---------- */
+import { cleanRoles, roleById } from '../../shared/roles.js';
 export function cleanDrive(b, base = {}) {
   const d = { ...base };
   const str = (k, max = 300) => { if (k in b) d[k] = String(b[k] ?? '').slice(0, max); };
@@ -134,6 +135,9 @@ export function cleanDrive(b, base = {}) {
   if ('showStatus' in b) d.showStatus = !!b.showStatus;
   if ('allowWithdraw' in b) d.allowWithdraw = !!b.allowWithdraw;
   if ('rounds' in b && b.rounds && typeof b.rounds === 'object') d.rounds = b.rounds; // {stage: {date, venue, note}}
+  if ('roles' in b) d.roles = cleanRoles(b.roles);
+  if ('roleMode' in b) d.roleMode = b.roleMode === 'multi' ? 'multi' : 'single';
+  if ('maxRoles' in b) d.maxRoles = Math.max(0, Math.min(20, parseInt(b.maxRoles, 10) || 0));
   return d;
 }
 
@@ -164,7 +168,8 @@ export async function afterAppsChange(env, apps, drivesById, actor) {
     const existing = byPair.get(k) || [];
     if (reachedOffer(drive, app.stage)) {
       if (!existing.length) {
-        const o = { id: rid('o'), studentId: app.studentId, driveId: drive.id, companyId: drive.companyId || '', company: drive.companyName || '', role: drive.role || drive.title || '', ctc: drive.ctc || '', type: drive.type || 'Full-time', status: 'Offered', offerDate: today(), joiningDate: '', letter: '', auto: true, created: now(), by: actor };
+        const jr = roleById(drive, app.role);
+        const o = { id: rid('o'), studentId: app.studentId, driveId: drive.id, companyId: drive.companyId || '', company: drive.companyName || '', role: jr?.name || drive.role || drive.title || '', ctc: jr?.ctc || drive.ctc || '', type: drive.type || 'Full-time', status: 'Offered', offerDate: today(), joiningDate: '', letter: '', auto: true, created: now(), by: actor };
         stmts.push(putStmt(env, 'offers', o)); byPair.set(k, [{ id: o.id, auto: 1, status: 'Offered' }]);
       }
     } else {

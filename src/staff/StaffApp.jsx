@@ -24,6 +24,7 @@ import Structure from './Structure.jsx';
 import Schedule from './Schedule.jsx';
 import DataHealth from './DataHealth.jsx';
 import StudentDrawer from './StudentDrawer.jsx';
+import { APP_VERSION } from '../version.js';
 
 const Store = createContext(null);
 export const useStore = () => useContext(Store);
@@ -103,19 +104,19 @@ export default function StaffApp() {
   const s = d.settings;
   const openReq = d.requests.filter((r) => r.status === 'Open').length;
   const nav = [
-    { grp: 'Placement' },
+    { grp: 'Work' },
     { to: 'dashboard', l: 'Overview', i: 'home' },
-    { to: 'students', l: 'Students', i: 'users' },
-    { to: 'opportunities', l: 'Opportunities', i: 'brief' },
+    { to: 'opportunities', l: 'Opportunities', i: 'brief', n: (d.intake || []).length },
     { to: 'schedule', l: 'Schedule', i: 'calendar' },
     { to: 'offers', l: 'Offers', i: 'award' },
     { to: 'companies', l: 'Companies', i: 'building' },
     { to: 'reports', l: 'Reports', i: 'chart' },
     { grp: 'Students' },
+    { to: 'students', l: 'All students', i: 'users' },
     { to: 'requests', l: 'Correction requests', i: 'inbox', n: openReq },
     { to: 'notices', l: 'Notices', i: 'bell' },
     { to: 'data-quality', l: 'Data quality', i: 'check' },
-    { grp: 'Administration' },
+    { grp: 'Setup' },
     { to: 'structure', l: 'Batches & programmes', i: 'columns' },
     derived.isAdmin && { to: 'team', l: 'Team & access', i: 'shield' },
     { to: 'settings', l: 'Settings & data', i: 'gear' },
@@ -125,27 +126,29 @@ export default function StaffApp() {
     <div className={`shell ${collapsed ? 'collapsed' : ''}`}>
       {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside className={`side ${navOpen ? 'open' : ''}`} aria-label="Main navigation">
-        <div className="brandbar"><BrandMark settings={s} /><div className="grow"><b>{s.shortName}</b><span>{s.unit}</span></div></div>
+        <div className="brandbar"><BrandMark settings={s} /><div className="grow"><b>{s.shortName} Placement</b><span>{scope === '__all' ? 'All batches' : `Batch ${derived.scopeBatch || s.currentBatch || '—'}`}</span></div></div>
         <button className="collapse-btn" onClick={toggleSide} title={collapsed ? 'Expand sidebar ( [ )' : 'Collapse sidebar ( [ )'} aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}><Icon n={collapsed ? 'arrowR' : 'arrowL'} size={14} /></button>
         <div className="side-scroll">
-          <div className="scope">
-            <select className="select" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Batch">
-              <option value="__current">Batch {s.currentBatch || '—'} (current)</option>
-              {derived.batchesAll.filter((b) => b !== s.currentBatch).map((b) => <option key={b} value={b}>Batch {b}</option>)}
-              <option value="__all">All batches</option>
-            </select>
-          </div>
-          <button className="btn ghost" style={{ margin: '6px 8px 0', width: 'calc(100% - 16px)', justifyContent: collapsed ? 'center' : 'flex-start', color: 'var(--muted)' }} onClick={() => setPalette(true)} title="Search (Ctrl+K)"><Icon n="search" /><span className="lbl" style={{ display: collapsed ? 'none' : 'inline' }}>Search</span>{!collapsed && <span className="kbd right">Ctrl K</span>}</button>
+          <button className="side-search" onClick={() => setPalette(true)} title="Search (Ctrl+K)"><Icon n="search" size={15} /><span className="lbl">Search</span><span className="kbd right lbl">Ctrl K</span></button>
           <nav className="nav">{nav.map((n, i) => n.grp ? <div className="grp" key={i}>{n.grp}</div> : <NavLink key={n.to} to={`/staff/${n.to}`} title={collapsed ? n.l : undefined}><Icon n={n.i} /><span className="lbl">{n.l}</span>{n.n ? <span className="n">{n.n}</span> : null}</NavLink>)}</nav>
         </div>
         <div className="side-foot">
           <div className="who"><span className="avatar" title={user.email}>{initials(user.name || user.email)}</span><div className="grow" style={{ minWidth: 0 }}><div className="trunc" style={{ fontWeight: 600 }}>{user.name || user.email}</div><div className="xs muted">{{ admin: 'Placement head', officer: 'Placement team', viewer: 'View only' }[user.role]}</div></div></div>
           <div className="row mt8"><button className="btn sm" onClick={() => setPw(true)}><Icon n="key" />Password</button><button className="btn sm ghost" onClick={signOut}><Icon n="out" />Sign out</button></div>
-          <div className="builtby">Built by LSAWS · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
+          <div className="builtby">Built by LSAWS · v{APP_VERSION} · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
         </div>
       </aside>
       <div className="content">
-        <div className="topbar"><button className="btn icon" onClick={() => setNavOpen(true)} aria-label="Open menu"><Icon n="menu" /></button><b className="serif grow trunc">{s.shortName} {s.unit}</b><button className="btn icon ghost" onClick={() => setPalette(true)} aria-label="Search"><Icon n="search" /></button></div>
+        <header className="appbar">
+          <button className="btn icon ghost only-mobile" onClick={() => setNavOpen(true)} aria-label="Open menu"><Icon n="menu" /></button>
+          <Crumbs />
+          <select className="select scope-sel" value={scope} onChange={(e) => setScope(e.target.value)} aria-label="Batch">
+            <option value="__current">Batch {s.currentBatch || '—'} (current)</option>
+            {derived.batchesAll.filter((b) => b !== s.currentBatch).map((b) => <option key={b} value={b}>Batch {b}</option>)}
+            <option value="__all">All batches</option>
+          </select>
+          <button className="btn icon ghost only-mobile" onClick={() => setPalette(true)} aria-label="Search"><Icon n="search" /></button>
+        </header>
         <main className="main" ref={mainRef}><div className="main-inner">
           <Routes>
             <Route path="dashboard" element={<Dashboard />} />
@@ -197,6 +200,17 @@ function Palette({ onClose, onStudent }) {
   </div>, document.body);
 }
 
-export function PageHead({ title, sub, children }) {
-  return <div className="ph"><div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children && <div className="acts">{children}</div>}</div>;
+const SECTION = { dashboard: 'Overview', students: 'Students', opportunities: 'Opportunities', schedule: 'Schedule', offers: 'Offers', companies: 'Companies', reports: 'Reports', requests: 'Correction requests', notices: 'Notices', 'data-quality': 'Data quality', structure: 'Batches & programmes', team: 'Team & access', settings: 'Settings & data' };
+// Breadcrumb in the top bar, from the URL
+function Crumbs() {
+  const st = useStore(); const loc = useLocation();
+  const [, , sec, id] = loc.pathname.split('/');
+  const d = sec === 'opportunities' && id ? st.dById.get(id) : null;
+  return <nav className="crumbs grow" aria-label="Breadcrumb">
+    {d ? <><NavLink to="/staff/opportunities" end>Opportunities</NavLink><span aria-hidden="true">/</span><b className="trunc">{d.companyName}{d.role ? ` · ${d.role}` : ''}</b></> : <b>{SECTION[sec] || ''}</b>}
+  </nav>;
+}
+
+export function PageHead({ title, sub, pre, children }) {
+  return <div className="ph"><div>{pre && <div className="pre">{pre}</div>}<h1>{title}</h1>{sub && <p>{sub}</p>}</div>{children && <div className="acts">{children}</div>}</div>;
 }

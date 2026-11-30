@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Icon, Chip, Empty, Modal, Field, Seg, SearchBox, ExportMenu, CompanyLogo, useSort, sortRows, usePager, useToast, confirm, useDebounced } from '../ui.jsx';
+import { Icon, Chip, Empty, Modal, Field, Seg, SearchBox, ExportMenu, CompanyLogo, useSort, sortRows, usePager, useToast, confirm, useDebounced, SortMenu, Person } from '../ui.jsx';
 import { OFFER_STATUS, DRIVE_TYPES } from '../../shared/stages.js';
 import { fullName } from '../../shared/fields.js';
 import { runWorkbookImport } from '../lib/importRun.js';
@@ -18,9 +18,9 @@ export default function Offers() {
   const [f, setF] = useState('');
   const [edit, setEdit] = useState(null);
   const [stu, setStu] = useState(null);
-  const [sort, th] = useSort({ key: 'date', dir: 'desc' });
+  const [sort, th, setSort] = useSort({ key: 'date', dir: 'desc' });
   const list = useMemo(() => sortRows(st.offers.map((o) => ({ o, s: st.sById.get(o.studentId) })).filter(({ o, s }) => (!f || o.status === f) && (!dq || `${s ? fullName(s) : ''} ${s?.regNo} ${o.company} ${o.role}`.toLowerCase().includes(dq.toLowerCase()))), sort,
-    { date: (r) => r.o.offerDate || r.o.created, name: (r) => (r.s ? fullName(r.s).toLowerCase() : ''), company: (r) => r.o.company?.toLowerCase(), ctc: (r) => (r.o.ctc === '' || r.o.ctc == null ? '' : +r.o.ctc), status: (r) => r.o.status }), [st.offers, st.sById, f, dq, sort]);
+    { date: (r) => r.o.offerDate || String(r.o.created || '').slice(0, 10), name: (r) => (r.s ? fullName(r.s).toLowerCase() : ''), company: (r) => r.o.company?.toLowerCase(), ctc: (r) => (r.o.ctc === '' || r.o.ctc == null ? '' : +r.o.ctc), status: (r) => r.o.status }), [st.offers, st.sById, f, dq, sort]);
   const pg = usePager(list, 60);
   const cnt = (k) => st.offers.filter((o) => !k || o.status === k).length;
   const [importing, setImporting] = useState(false);
@@ -32,10 +32,10 @@ export default function Offers() {
       {st.canWrite && <button className="btn" onClick={() => setImporting(true)}><Icon n="up" />Import</button>}
       {st.canWrite && <button className="btn primary" onClick={() => setEdit({ status: 'Offered', type: 'Full-time', offerDate: todayISO() })}><Icon n="plus" />Record an offer</button>}
     </PageHead>
-    <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder="Search student or company…" style={{ flex: '1 1 260px', maxWidth: 380 }} /><Seg value={f} onChange={setF} items={[{ k: '', l: 'All', n: cnt('') }, ...OFFER_STATUS.filter((x) => cnt(x)).map((x) => ({ k: x, l: x, n: cnt(x) }))]} /></div>
+    <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder="Search student or company…" style={{ flex: '1 1 260px', maxWidth: 380 }} /><Seg value={f} onChange={setF} items={[{ k: '', l: 'All', n: cnt('') }, ...OFFER_STATUS.filter((x) => cnt(x)).map((x) => ({ k: x, l: x, n: cnt(x) }))]} /><span className="grow" /><SortMenu sort={sort} onChange={setSort} options={[{ k: 'date', dir: 'desc', l: 'Newest first' }, { k: 'date', dir: 'asc', l: 'Oldest first' }, { k: 'ctc', dir: 'desc', l: 'Highest CTC' }, { k: 'company', dir: 'asc', l: 'Company A–Z' }, { k: 'name', dir: 'asc', l: 'Student A–Z' }]} /></div>
     <div className="card fill">{list.length ? <><div className="tbl-wrap"><table className="tbl"><thead><tr>{th('Student', 'name', 'sc1')}{th('Company', 'company')}<th>Role</th>{th('CTC', 'ctc', 'num')}{th('Offer date', 'date')}<th>Joining</th>{th('Status', 'status')}<th /></tr></thead><tbody>
       {pg.items.map(({ o, s }) => <tr key={o.id} className="click" onClick={() => st.canWrite && setEdit(o)}>
-        <td className="sc1" onClick={(e) => { if (s) { e.stopPropagation(); setStu(s.id); } }}><div className="who"><b style={{ textDecoration: 'underline', textDecorationColor: 'var(--rule-2)' }}>{s ? fullName(s) : 'Unknown student'}</b><span>{s?.regNo} · {s?.course} {s?.spec1 ? '· ' + s.spec1 : ''}</span></div></td>
+        <td className="sc1" onClick={(e) => { if (s) { e.stopPropagation(); setStu(s.id); } }}><Person name={s ? fullName(s) : 'Unknown student'} sub={`${s?.regNo || ''} · ${s?.course || ''}${s?.spec1 ? ' · ' + s.spec1 : ''}`} /></td>
         <td><div className="co-cell"><CompanyLogo company={st.cById.get(o.companyId)} name={o.company} size={28} /><div><b>{o.company}</b><div className="xs muted">{o.type}{o.auto ? ' · from drive' : ''}</div></div></div></td><td className="small">{o.role || '—'}</td><td className="num">{lpa(o.ctc)}</td><td className="nowrap">{fmtDate(o.offerDate)}</td><td className="nowrap">{fmtDate(o.joiningDate)}</td><td><Chip tone={TONE[o.status]}>{o.status}</Chip></td>
         <td className="small">{o.letter && <a href={o.letter} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Letter</a>}</td>
       </tr>)}

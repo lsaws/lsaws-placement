@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useStore } from './StaffApp.jsx';
-import { Modal, Field, Tabs, Icon, Chip, useToast } from '../ui.jsx';
+import { Modal, Field, Tabs, Icon, Chip, Seg, useToast, confirm } from '../ui.jsx';
+import PublishPreview, { emailAfterPublish } from './PublishPreview.jsx';
 import { EligibilityFields } from '../components/Eligibility.jsx';
 import { DEFAULT_ELIGIBILITY, checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { FORGE_STAGES, PRESETS, ROUND_LIBRARY, DRIVE_TYPES, DRIVE_STATUS, CLOSED_OUTCOMES } from '../../shared/stages.js';
@@ -22,6 +23,7 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
   }));
   const [tab, setTab] = useState('details');
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(false);
   const [newStage, setNewStage] = useState('');
   const set = (k) => (e) => setD({ ...d, [k]: e && e.target ? (e.target.type === 'checkbox' ? e.target.checked : e.target.value) : e });
 
@@ -39,7 +41,7 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
   const addStage = (name, at) => { const n = String(name).trim(); if (!n || d.stages.includes(n) || CLOSED_OUTCOMES.includes(n)) return; const l = [...d.stages]; const offerAt = l.findIndex((x) => ['Selected', 'Placed', 'Offer Released'].includes(x)); l.splice(at ?? (offerAt >= 0 ? offerAt : l.length), 0, n); setD({ ...d, stages: l }); setNewStage(''); };
   const setQ = (i, k, v) => { const q = [...d.questions]; q[i] = { ...q[i], [k]: v }; setD({ ...d, questions: q }); };
 
-  const save = async (status) => {
+  const save = async (status, after) => {
     if (!d.companyName?.trim()) { setTab('details'); return toast('Company name is required', { bad: true }); }
     setBusy(true);
     try {
@@ -47,14 +49,16 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
       if (!companyId) { const c = await post('companies', { name: d.companyName.trim(), contacts: d.hrName || d.hrEmail ? [{ name: d.hrName, email: d.hrEmail, phone: d.hrPhone }] : [] }); st.merge('companies', [c.record]); companyId = c.record.id; }
       const body = { ...d, companyId, status: status || d.status };
       const r = isNew ? await post('drives', body) : await patch(`drives/${drive.id}`, body);
-      st.merge('drives', [r.drive]); toast(isNew ? (body.status === 'Open' ? 'Opportunity published' : 'Draft saved') : 'Opportunity saved'); onSaved?.(r.drive);
+      st.merge('drives', [r.drive]); toast(isNew ? (body.status === 'Open' ? 'Opportunity published' : 'Draft saved') : body.status === 'Open' && drive.status !== 'Open' ? 'Opportunity published' : 'Opportunity saved');
+      if (after) await after(r.drive);
+      onSaved?.(r.drive);
     } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
   };
 
   return <Modal size="xwide" title={isNew ? 'New opportunity' : `Edit: ${drive.companyName}`} sub="Students see an opportunity only after it is published (status Open)." onClose={onClose}
     footer={<><span className="small muted grow"><b className="tnum" style={{ color: 'var(--ink)' }}>{elig.ok.length}</b> of {st.students.length} students eligible</span><button className="btn" onClick={onClose}>Cancel</button>
-      {isNew ? <><button className="btn" disabled={busy} onClick={() => save('Draft')}>Save as draft</button><button className="btn primary" disabled={busy} onClick={() => save('Open')}>Publish to students</button></> : <button className="btn primary" disabled={busy} onClick={() => save()}>Save changes</button>}</>}>
-    <Tabs value={tab} onChange={setTab} tabs={[{ k: 'details', l: 'Details' }, { k: 'jd', l: 'Job description' }, { k: 'elig', l: 'Eligibility', n: elig.ok.length }, { k: 'stages', l: 'Selection rounds', n: d.stages.length }, { k: 'questions', l: 'Application questions', n: d.questions.length }, { k: 'settings', l: 'Visibility' }]} />
+      {isNew ? <><button className="btn" disabled={busy} onClick={() => save('Draft')}>Save as draft</button><button className="btn primary" disabled={busy} onClick={() => { if (!d.companyName?.trim()) { setTab('details'); return toast('Company name is required', { bad: true }); } setPreview(true); }}>Publish to students</button></> : <button className="btn primary" disabled={busy} onClick={() => (d.status === 'Open' && drive.status !== 'Open' ? setPreview(true) : save())}>Save changes</button>}</>}>
+    <Tabs value={tab} onChange={setTab} tabs={[{ k: 'details', l: 'Details' }, { k: 'jd', l: 'Job description' }, { k: 'elig', l: 'Eligibility', n: elig.ok.length }, { k: 'roles', l: 'Roles', n: (d.roles || []).length || null }, { k: 'stages', l: 'Selection rounds', n: d.stages.length }, { k: 'questions', l: 'Application questions', n: d.questions.length }, { k: 'settings', l: 'Visibility' }]} />
 
     {tab === 'details' && <div className="col" style={{ gap: 16 }}>
       <div className="form-grid">
@@ -104,6 +108,7 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
       </div>
     </div>}
 
+    {tab === 'roles' && <RolesEditor d={d} setD={setD} used={(st.appsByDrive.get(drive?.id) || []).reduce((m, a) => { (a.roles || []).forEach((x) => m.set(x, (m.get(x) || 0) + 1)); return m; }, new Map())} />}
     {tab === 'stages' && <div className="grid2">
       <div>
         <p className="muted" style={{ marginTop: 0 }}>The rounds a candidate moves through. Reaching <b>Selected</b> (or Placed / Offer Released) records an offer automatically and marks the student placed.</p>
@@ -143,5 +148,36 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
       <p className="xs muted" style={{ margin: '-8px 0 0 24px' }}>Turn off to hold results until you are ready. Students then see “Applied — results awaited”.</p>
       <label className="check"><input type="checkbox" checked={d.allowWithdraw !== false} onChange={set('allowWithdraw')} />Students may withdraw their application before shortlisting</label>
     </div>}
+    {preview && <PublishPreview d={d} onClose={() => setPreview(false)} onConfirm={async (o) => { await save('Open', async (saved) => { setPreview(false); await emailAfterPublish(saved, o, st, toast); }); }} />}
   </Modal>;
+}
+
+// Several roles in one opportunity: students choose one, or several in order of preference.
+function RolesEditor({ d, setD, used }) {
+  const roles = d.roles || [];
+  const mode = d.roleMode === 'multi' ? 'multi' : 'single';
+  const put = (l) => setD({ ...d, roles: l });
+  const setR = (i, k, v) => { const l = [...roles]; l[i] = { ...l[i], [k]: v }; put(l); };
+  const add = () => put([...roles, { id: 'r' + Math.random().toString(36).slice(2, 9), name: '', ctc: '', openings: '', note: '' }]);
+  const move = (i, dir) => { const l = [...roles]; const j = i + dir; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; put(l); };
+  return <div className="col" style={{ gap: 16 }}>
+    <p className="small muted" style={{ margin: 0, maxWidth: '80ch' }}>Use roles when one company hires for several positions in the same drive (for example Sales, HR and Finance). Leave this empty for a single-role opportunity. Eligibility and selection rounds are shared by all roles; each candidate carries the role(s) they chose.</p>
+    <div className="row wrap" style={{ gap: 16, alignItems: 'flex-end' }}>
+      <Field label="Students can choose"><Seg value={mode} onChange={(v) => setD({ ...d, roleMode: v })} items={[{ k: 'single', l: 'One role' }, { k: 'multi', l: 'Several roles, ranked' }]} /></Field>
+      {mode === 'multi' && <Field label="How many at most" hint="0 = all roles"><input className="input" type="number" min="0" max="20" style={{ width: 110 }} value={d.maxRoles ?? 0} onChange={(e) => setD({ ...d, maxRoles: e.target.value })} /></Field>}
+    </div>
+    {roles.length > 0 && <div className="tbl-wrap card"><table className="tbl">
+      <thead><tr><th style={{ width: 70 }}>Order</th><th>Role name</th><th style={{ width: 130 }}>CTC (LPA)</th><th style={{ width: 100 }}>Openings</th><th>Note for students</th><th style={{ width: 90 }}></th></tr></thead>
+      <tbody>{roles.map((r, i) => <tr key={r.id}>
+        <td><div className="row" style={{ gap: 2 }}><button type="button" className="btn icon sm ghost" aria-label="Move up" onClick={() => move(i, -1)}><Icon n="up" size={14} /></button><button type="button" className="btn icon sm ghost" aria-label="Move down" onClick={() => move(i, 1)}><Icon n="down" size={14} /></button></div></td>
+        <td><input className="input sm" value={r.name} placeholder="e.g. Sales Executive" onChange={(e) => setR(i, 'name', e.target.value)} aria-label="Role name" /></td>
+        <td><input className="input sm" value={r.ctc} placeholder={d.ctc || 'e.g. 4.5'} onChange={(e) => setR(i, 'ctc', e.target.value)} aria-label="CTC" /></td>
+        <td><input className="input sm" value={r.openings} onChange={(e) => setR(i, 'openings', e.target.value)} aria-label="Openings" /></td>
+        <td><input className="input sm" value={r.note} placeholder="Optional: location, shift, skills…" onChange={(e) => setR(i, 'note', e.target.value)} aria-label="Note" /></td>
+        <td><button type="button" className="btn sm ghost danger" onClick={async () => { const n = used.get(r.id) || 0; if (n && !(await confirm({ title: `Remove “${r.name}”?`, body: `${n} candidates chose this role. Their application stays; the role is dropped from their choices.`, ok: 'Remove', danger: true }))) return; put(roles.filter((_, k) => k !== i)); }}>Remove</button></td>
+      </tr>)}</tbody></table></div>}
+    <div><button type="button" className="btn" onClick={add}><Icon n="plus" />Add a role</button></div>
+    {roles.length === 1 && <p className="note warn" style={{ margin: 0 }}>With only one role, students have nothing to choose. Add another, or remove it and use the opportunity’s own role name.</p>}
+    {roles.length > 0 && <p className="xs muted" style={{ margin: 0 }}>Connected a Google Form already? After changing roles, copy the script again from the Google Form tab and run setUp once more so the form’s role question matches.</p>}
+  </div>;
 }

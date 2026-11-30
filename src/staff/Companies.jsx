@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Icon, Empty, Modal, Field, SearchBox, Chip, CompanyLogo, ExportMenu, useToast, confirm, useDebounced } from '../ui.jsx';
+import { Icon, Empty, Modal, Field, SearchBox, Chip, CompanyLogo, ExportMenu, useToast, confirm, useDebounced, SortMenu, useSort, sortRows } from '../ui.jsx';
 import { runWorkbookImport } from '../lib/importRun.js';
 import { post, patch, del, api } from '../lib/api.js';
 import { lpa, todayISO } from '../lib/format.js';
 import { downloadXlsx, downloadJson, readAny } from '../lib/sheets.js';
 import { parseEntity } from '../lib/workbook.js';
 import { ACTIVE_OFFER } from '../../shared/stages.js';
-import { DS_TONE } from './Drives.jsx';
+import { DS_TONE, driveWhen } from './Drives.jsx';
 
 const INDUSTRIES = ['BFSI', 'FMCG', 'IT services', 'Consulting', 'E-commerce', 'Retail', 'Manufacturing', 'Healthcare', 'Hospitality', 'EdTech', 'Media', 'Real estate', 'Logistics', 'Telecom', 'Automobile', 'Other'];
 
@@ -36,14 +36,16 @@ export default function Companies() {
   const [open, setOpen] = useState(null);
   const [importing, setImporting] = useState(false);
   useEffect(() => { const c = params.get('c'); if (c) { setOpen(c); setParams({}, { replace: true }); } }, [params, setParams]);
+  const [sort, , setSort] = useSort({ key: 'recent', dir: 'desc' });
   const all = useMemo(() => st.companies.map((c) => {
     const ds = st.allDrives.filter((d) => d.companyId === c.id || (!d.companyId && d.companyName === c.name));
     const offers = st.offers.filter((o) => (o.companyId === c.id || o.company === c.name) && ACTIVE_OFFER.includes(o.status));
     const apps = ds.reduce((n, d) => n + (st.appsByDrive.get(d.id) || []).length, 0);
-    return { c, ds, offers, apps, best: Math.max(0, ...ds.map((d) => +d.ctc || 0), ...offers.map((o) => +o.ctc || 0)) };
+    return { c, ds, offers, apps, last: ds.map(driveWhen).filter(Boolean).sort().pop() || String(c.created || '').slice(0, 10), best: Math.max(0, ...ds.map((d) => +d.ctc || 0), ...offers.map((o) => +o.ctc || 0)) };
   }), [st.companies, st.allDrives, st.offers, st.appsByDrive]);
-  const rows = all.filter(({ c }) => (!ind || c.industry === ind) && (!dq || `${c.name} ${c.industry} ${c.city}`.toLowerCase().includes(dq.toLowerCase()))).sort((a, b) => b.ds.length - a.ds.length || a.c.name.localeCompare(b.c.name));
-  const xRows = () => [['Company', 'Industry', 'City', 'Website', 'HR name', 'HR role', 'HR email', 'HR phone', 'Opportunities', 'Applications', 'Active offers', 'Best CTC (LPA)', 'Notes'], ...rows.map(({ c, ds, offers, apps, best }) => [c.name, c.industry, c.city, c.website, c.contacts?.[0]?.name, c.contacts?.[0]?.role, c.contacts?.[0]?.email, c.contacts?.[0]?.phone, ds.length, apps, offers.length, best || '', c.notes])];
+  const rows = all.filter(({ c }) => (!ind || c.industry === ind) && (!dq || `${c.name} ${c.industry} ${c.city}`.toLowerCase().includes(dq.toLowerCase())))
+  const rowsSorted = sortRows(rows, sort, { recent: (r) => r.last, name: (r) => r.c.name.toLowerCase(), drives: (r) => r.ds.length, best: (r) => r.best || '' });
+  const xRows = () => [['Company', 'Industry', 'City', 'Website', 'HR name', 'HR role', 'HR email', 'HR phone', 'Opportunities', 'Applications', 'Active offers', 'Best CTC (LPA)', 'Notes'], ...rowsSorted.map(({ c, ds, offers, apps, best }) => [c.name, c.industry, c.city, c.website, c.contacts?.[0]?.name, c.contacts?.[0]?.role, c.contacts?.[0]?.email, c.contacts?.[0]?.phone, ds.length, apps, offers.length, best || '', c.notes])];
   const industries = [...new Set(st.companies.map((c) => c.industry).filter(Boolean))];
   const r = open && all.find((x) => x.c.id === open);
 
@@ -53,9 +55,9 @@ export default function Companies() {
       {st.canWrite && <button className="btn" onClick={() => setImporting(true)}><Icon n="up" />Import</button>}
       {st.canWrite && <button className="btn primary" onClick={() => setEdit({ contacts: [{}] })}><Icon n="plus" />Add company</button>}
     </PageHead>
-    <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder="Search companies…" style={{ flex: '1 1 260px', maxWidth: 380 }} />{industries.length > 0 && <select className="select" style={{ width: 'auto' }} value={ind} onChange={(e) => setInd(e.target.value)} aria-label="Industry"><option value="">All industries</option>{industries.map((x) => <option key={x}>{x}</option>)}</select>}<span className="small muted right">{rows.length} companies · {st.companies.filter((c) => c.logoV).length} with logo</span></div>
+    <div className="toolbar"><SearchBox value={q} onChange={setQ} placeholder="Search companies…" style={{ flex: '1 1 260px', maxWidth: 380 }} />{industries.length > 0 && <select className="select" style={{ width: 'auto' }} value={ind} onChange={(e) => setInd(e.target.value)} aria-label="Industry"><option value="">All industries</option>{industries.map((x) => <option key={x}>{x}</option>)}</select>}<SortMenu sort={sort} onChange={setSort} options={[{ k: 'recent', dir: 'desc', l: 'Latest opportunity first' }, { k: 'name', dir: 'asc', l: 'Name A–Z' }, { k: 'drives', dir: 'desc', l: 'Most opportunities' }, { k: 'best', dir: 'desc', l: 'Highest CTC' }]} /><span className="small muted right">{rows.length} companies · {st.companies.filter((c) => c.logoV).length} with logo</span></div>
     <div className="card fill">{rows.length ? <div className="tbl-wrap"><table className="tbl"><thead><tr><th className="sc1">Company</th><th>Industry</th><th>HR contact</th><th className="num">Opportunities</th><th className="num">Applications</th><th className="num">Offers</th><th className="num">Best CTC</th></tr></thead><tbody>
-      {rows.map(({ c, ds, offers, apps, best }) => <tr key={c.id} className="click" onClick={() => setOpen(c.id)}><td className="sc1" style={{ minWidth: 240 }}><div className="co-cell"><CompanyLogo company={c} size={34} /><div><b>{c.name}</b>{c.city && <div className="xs muted">{c.city}</div>}</div></div></td><td className="small">{c.industry || '—'}</td><td className="small">{c.contacts?.[0]?.name || '—'}{c.contacts?.[0]?.email && <div className="xs muted">{c.contacts[0].email}</div>}</td><td className="num">{ds.length}</td><td className="num">{apps}</td><td className="num">{offers.length}</td><td className="num">{best ? lpa(best) : '—'}</td></tr>)}
+      {rowsSorted.map(({ c, ds, offers, apps, best }) => <tr key={c.id} className="click" onClick={() => setOpen(c.id)}><td className="sc1" style={{ minWidth: 240 }}><div className="co-cell"><CompanyLogo company={c} size={34} /><div><b>{c.name}</b>{c.city && <div className="xs muted">{c.city}</div>}</div></div></td><td className="small">{c.industry || '—'}</td><td className="small">{c.contacts?.[0]?.name || '—'}{c.contacts?.[0]?.email && <div className="xs muted">{c.contacts[0].email}</div>}</td><td className="num">{ds.length}</td><td className="num">{apps}</td><td className="num">{offers.length}</td><td className="num">{best ? lpa(best) : '—'}</td></tr>)}
     </tbody></table></div> : <Empty title="No companies yet">Companies are added automatically when you create an opportunity. You can also add or import them here.</Empty>}</div>
     {edit && <CompanyEditor c={edit} onClose={() => setEdit(null)} />}
     {importing && <ImportCompanies onClose={() => setImporting(false)} />}

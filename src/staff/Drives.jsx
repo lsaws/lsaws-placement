@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore, PageHead } from './StaffApp.jsx';
-import { Icon, Chip, Empty, Seg, SearchBox, ExportMenu, CompanyLogo, Modal, useSort, sortRows, usePager, useDebounced, useToast } from '../ui.jsx';
+import { Icon, Chip, Empty, Seg, SearchBox, ExportMenu, CompanyLogo, Modal, useSort, sortRows, usePager, useDebounced, useToast, SortMenu } from '../ui.jsx';
 import { readAny, downloadJson } from '../lib/sheets.js';
 import { parseEntity } from '../lib/workbook.js';
 import { JD_SECTIONS } from '../components/JobDescription.jsx';
@@ -12,6 +12,10 @@ import { checkEligibility } from '../../shared/eligibility.js';
 import { fmtShort, lpa, daysLeft, todayISO } from '../lib/format.js';
 import { downloadXlsx } from '../lib/sheets.js';
 import DriveEditor from './DriveEditor.jsx';
+
+// When an opportunity 'happened', for newest-first ordering: drive date, else deadline, else when it was received / published / added.
+export const driveWhen = (d) => d.driveDate || d.deadline || d.received || String(d.publishedAt || d.created || '').slice(0, 10);
+export const DRIVE_SORTS = [{ k: 'created', dir: 'desc', l: 'Newest first' }, { k: 'created', dir: 'asc', l: 'Oldest first' }, { k: 'deadline', dir: 'asc', l: 'Deadline, soonest' }, { k: 'company', dir: 'asc', l: 'Company A–Z' }, { k: 'ctc', dir: 'desc', l: 'Highest CTC' }, { k: 'applied', dir: 'desc', l: 'Most applied' }];
 
 export const DS_TONE = { Draft: '', Open: 'ok', 'Applications closed': 'warn', 'In progress': 'info', Completed: 'brand', Cancelled: 'bad' };
 
@@ -36,19 +40,19 @@ export default function Drives() {
   const [f, setF] = useState('all');
   const [type, setType] = useState('');
   const [editing, setEditing] = useState(null);
-  const [sort, th] = useSort({ key: 'created', dir: 'desc' });
+  const [sort, th, setSort] = useSort({ key: 'created', dir: 'desc' });
 
   const rows = useMemo(() => st.drives.map((d) => ({ d, c: driveCounts(d, st.appsByDrive.get(d.id) || [], st.students, st.activeOfferCount) })), [st.drives, st.appsByDrive, st.students, st.activeOfferCount]);
   const list = useMemo(() => {
     const t = dq.toLowerCase();
     const l = rows.filter(({ d }) => (f === 'all' || (f === 'live' ? ['Open', 'Applications closed', 'In progress'].includes(d.status) : d.status === f)) && (!type || d.type === type) && (!t || `${d.companyName} ${d.role} ${d.location} ${d.type}`.toLowerCase().includes(t)));
-    return sortRows(l, sort, { created: (r) => r.d.driveDate || r.d.deadline || r.d.created, company: (r) => r.d.companyName?.toLowerCase(), deadline: (r) => r.d.deadline, ctc: (r) => (r.d.ctc === '' || r.d.ctc == null ? '' : +r.d.ctc), applied: (r) => r.c.applied, selected: (r) => r.c.selected, eligible: (r) => r.c.eligible, status: (r) => r.d.status });
+    return sortRows(l, sort, { created: (r) => driveWhen(r.d), company: (r) => r.d.companyName?.toLowerCase(), deadline: (r) => r.d.deadline, ctc: (r) => (r.d.ctc === '' || r.d.ctc == null ? '' : +r.d.ctc), applied: (r) => r.c.applied, selected: (r) => r.c.selected, eligible: (r) => r.c.eligible, status: (r) => r.d.status });
   }, [rows, dq, f, type, sort]);
   const pg = usePager(list, 40);
   const cnt = (k) => (k === 'all' ? st.drives.length : k === 'live' ? st.drives.filter((d) => ['Open', 'Applications closed', 'In progress'].includes(d.status)).length : st.drives.filter((d) => d.status === k).length);
 
   const [importing, setImporting] = useState(false);
-  const exportJson = () => downloadJson(`${st.settings.shortName}-opportunities-${todayISO()}.json`, { exportedAt: new Date().toISOString(), opportunities: list.map(({ d, c }) => ({ ...d, counts: c })) });
+  const exportJson = () => downloadJson(`${st.settings.shortName}-opportunities-${todayISO()}.json`, { exportedAt: new Date().toISOString(), opportunities: list.map(({ d, c }) => { const { form, ...rest } = d; return { ...rest, googleForm: form?.token ? (form.enabled === false ? 'switched off' : 'connected') : '', counts: c }; }) });
   const exportAll = () => downloadXlsx(`${st.settings.shortName}-opportunities-${todayISO()}.xlsx`, [{ name: 'Opportunities', rows: [['Company', 'Role', 'Type', 'Status', 'CTC (LPA)', 'Pay details', 'Location', 'Received', 'Apply by', 'Drive date', 'Openings', 'Eligible', 'Applied', 'Shortlisted', 'In process', 'Selected', 'Rounds', 'HR name', 'HR email', 'HR phone', 'Work mode', 'Bond', 'Stipend', 'JD link', 'Skills', ...JD_SECTIONS.map((x) => x.l), 'Description', 'Selection process'], ...list.map(({ d, c }) => [d.companyName, d.role, d.type, d.status, d.ctc, d.ctcText, d.location, d.received, d.deadline, d.driveDate, d.openings, c.eligible, c.applied, c.shortlisted, c.inProcess, c.selected, stageList(d).join(' → '), d.hrName, d.hrEmail, d.hrPhone, d.workMode, d.bond, d.stipend, d.jdLink, (d.jd?.skills || []).join(', '), ...JD_SECTIONS.map((x) => d.jd?.[x.k] || ''), d.description, d.process])] }]);
 
   return <>
@@ -61,13 +65,13 @@ export default function Drives() {
       <SearchBox value={q} onChange={setQ} placeholder="Search company, role, location…" style={{ flex: '1 1 260px', maxWidth: 380 }} />
       <Seg value={f} onChange={setF} items={[{ k: 'all', l: 'All', n: cnt('all') }, { k: 'live', l: 'Active', n: cnt('live') }, ...DRIVE_STATUS.filter((x) => cnt(x)).map((x) => ({ k: x, l: x, n: cnt(x) }))]} />
       <select className="select" style={{ width: 'auto' }} value={type} onChange={(e) => setType(e.target.value)} aria-label="Type"><option value="">All types</option>{[...new Set(st.drives.map((d) => d.type).filter(Boolean))].map((x) => <option key={x}>{x}</option>)}</select>
-    </div>
+    <SortMenu options={DRIVE_SORTS} sort={sort} onChange={setSort} /></div>
     <div className="card fill">{list.length ? <><div className="tbl-wrap"><table className="tbl">
       <thead><tr>{th('Company & role', 'company', 'sc1')}{th('CTC', 'ctc', 'num')}{th('Apply by', 'deadline')}<th>Drive</th>{th('Eligible', 'eligible', 'num')}{th('Applied', 'applied', 'num')}<th className="num">Shortlisted</th>{th('Selected', 'selected', 'num')}{th('Status', 'status')}</tr></thead>
       <tbody>{pg.items.map(({ d, c }) => {
         const left = daysLeft(d.deadline);
         return <tr key={d.id} className="click" onClick={() => nav(`/staff/opportunities/${d.id}`)}>
-          <td className="sc1" style={{ minWidth: 260 }}><div className="co-cell"><CompanyLogo company={st.companyOf(d)} name={d.companyName} size={34} /><div className="who" style={{ minWidth: 0 }}><b className="trunc" style={{ display: 'block' }}>{d.companyName}</b><span>{d.role || d.title || '—'} · {d.type}{d.location ? ` · ${d.location}` : ''}</span></div></div></td>
+          <td className="sc1" style={{ minWidth: 260 }}><div className="co-cell"><CompanyLogo company={st.companyOf(d)} name={d.companyName} size={34} /><div className="who" style={{ minWidth: 0 }}><b className="trunc" style={{ display: 'block' }}>{d.companyName}</b><span>{d.role || d.title || '—'} · {d.type}{d.location ? ` · ${d.location}` : ''}{d.roles?.length ? ` · ${d.roles.length} roles` : ''}</span></div></div></td>
           <td className="num nowrap">{d.ctc ? lpa(d.ctc) : <span className="muted">{d.ctcText || d.stipend || '—'}</span>}</td>
           <td className="nowrap">{d.deadline ? <>{fmtShort(d.deadline)}{d.status === 'Open' && left != null && <div className="xs" style={{ color: left < 0 ? 'var(--bad)' : left <= 2 ? 'var(--warn)' : 'var(--muted)' }}>{left < 0 ? 'passed' : left === 0 ? 'today' : `${left} days left`}</div>}</> : '—'}</td>
           <td className="nowrap">{d.driveDate ? fmtShort(d.driveDate) : '—'}</td>

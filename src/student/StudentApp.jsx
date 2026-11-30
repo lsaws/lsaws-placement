@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { NavLink, Routes, Route, Navigate, useNavigate, useParams, useLocation } from 'react-router-dom';
-import { get, post, patch } from '../lib/api.js';
+import { get, post, patch, api } from '../lib/api.js';
 import { useAuth, applyBrand } from '../main.jsx';
-import { Icon, Spinner, Chip, Empty, Modal, Field, Seg, Track, StageChip, BrandMark, CompanyLogo, useToast, confirm } from '../ui.jsx';
+import { Icon, Spinner, Chip, Empty, Modal, Field, Seg, Track, StageChip, BrandMark, CompanyLogo, useToast, confirm, Stat } from '../ui.jsx';
 import { JDView } from '../components/JobDescription.jsx';
 import { ProfileForm, ProfileView } from '../components/ProfileForm.jsx';
 import { ChangePassword } from '../auth/Login.jsx';
@@ -10,6 +10,9 @@ import { FIELDS, FIELD, fullName } from '../../shared/fields.js';
 import { describeEligibility } from '../../shared/eligibility.js';
 import { isClosed, reachedOffer, STUDENT_LABEL } from '../../shared/stages.js';
 import { fmtDate, fmtShort, fmtDT, lpa, daysLeft, initials } from '../lib/format.js';
+import { APP_VERSION } from '../version.js';
+import { roleName } from '../../shared/roles.js';
+import { resumeChoices } from '../../shared/resumes.js';
 
 const Ctx = createContext(null);
 const useP = () => useContext(Ctx);
@@ -41,7 +44,7 @@ export default function StudentApp() {
         <div className="side-foot">
           <div className="who"><span className="avatar">{initials(fullName(p.profile) || user.email)}</span><div className="grow"><div className="trunc" style={{ fontWeight: 600 }}>{fullName(p.profile)}</div><div className="xs muted trunc">{p.profile.regNo}</div></div></div>
           <div className="row mt8"><button className="btn sm" onClick={() => setPw(true)}><Icon n="key" />Password</button><button className="btn sm ghost" onClick={signOut}><Icon n="out" />Sign out</button></div>
-          <div className="builtby">Built by LSAWS · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
+          <div className="builtby">Built by LSAWS · v{APP_VERSION} · <a href={s.sourceUrl || 'https://github.com/lsaws/lsaws-placement'} target="_blank" rel="noreferrer">Source code</a></div>
         </div>
       </aside>
       <div className="content">
@@ -82,10 +85,10 @@ function Home() {
     {c.pct < 100 && <div className="card pad mb"><div className="row"><div className="grow"><b>Your profile is {c.pct}% complete</b><div className="small muted">Companies receive your profile when you apply. Missing: {c.missing.slice(0, 5).join(', ')}{c.missing.length > 5 ? '…' : ''}</div></div>{p.editable.length > 0 && <button className="btn primary" onClick={() => nav('/student/profile')}>Complete profile</button>}</div><div className="meter mt8"><i style={{ width: `${c.pct}%` }} /></div></div>}
     {p.profile.placementStatus === 'Placed' && <div className="note ok mb">Congratulations — you have an offer. See <a href="#" onClick={(e) => { e.preventDefault(); nav('/student/offers'); }}>Offers</a>.</div>}
     <div className="stats">
-      <div className="stat"><div className="v">{openForMe.length}</div><div className="l">open for you</div></div>
-      <div className="stat"><div className="v">{p.apps.filter((a) => a.stage !== 'Withdrawn').length}</div><div className="l">applications</div></div>
-      <div className="stat"><div className="v">{live.length}</div><div className="l">in process</div></div>
-      <div className="stat"><div className="v">{p.offers.length}</div><div className="l">offers</div></div>
+      <Stat icon="brief" tone="info" v={openForMe.length} l="open for you" />
+      <Stat icon="send" v={p.apps.filter((a) => a.stage !== 'Withdrawn').length} l="applications" />
+      <Stat icon="refresh" tone="purple" v={live.length} l="in process" />
+      <Stat icon="award" tone="ok" v={p.offers.length} l="offers" />
     </div>
     <div className="grid2">
       <div className="card pad"><h3>Apply next</h3>{openForMe.length ? openForMe.slice(0, 5).map((d) => { const n = daysLeft(d.deadline); return <div key={d.id} className="list-row" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}><div className="grow"><b>{d.companyName}</b><div className="xs muted">{d.role}{d.ctc ? ` · ${lpa(d.ctc)}` : ''}</div></div>{d.deadline && <Chip tone={n <= 1 ? 'bad' : n <= 3 ? 'warn' : ''}>{n === 0 ? 'Closes today' : `${n} days left`}</Chip>}</div>; }) : <p className="muted small">Nothing new right now. New opportunities show up here when the placement cell publishes them.</p>}</div>
@@ -98,20 +101,21 @@ function Home() {
 function Opportunities() {
   const p = useP(); const nav = useNavigate();
   const [f, setF] = useState('open');
+  const [ord, setOrd] = useState('new');
   const list = useMemo(() => p.drives.filter((d) => {
     const a = appFor(p, d.id);
     if (f === 'open') return d.open && d.eligible && (!a || a.stage === 'Withdrawn');
     if (f === 'applied') return a && a.stage !== 'Withdrawn';
     if (f === 'not') return d.open && !d.eligible;
     return true;
-  }).sort((a, b) => String(b.deadline || b.driveDate || '').localeCompare(String(a.deadline || a.driveDate || ''))), [p, f]);
+  }).sort((a, b) => ord === 'soon' ? String(a.deadline || '9').localeCompare(String(b.deadline || '9')) : String(b.driveDate || b.deadline || '').localeCompare(String(a.driveDate || a.deadline || ''))), [p, f, ord]);
   const n = (k) => p.drives.filter((d) => { const a = appFor(p, d.id); return k === 'open' ? d.open && d.eligible && (!a || a.stage === 'Withdrawn') : k === 'applied' ? a && a.stage !== 'Withdrawn' : k === 'not' ? d.open && !d.eligible : true; }).length;
   return <>
     <Head title="Opportunities" sub="Companies hiring through the placement cell. You can apply to the ones you are eligible for until the deadline." />
-    <div className="toolbar"><Seg value={f} onChange={setF} items={[{ k: 'open', l: 'Open for me', n: n('open') }, { k: 'applied', l: 'Applied', n: n('applied') }, { k: 'not', l: 'Not eligible', n: n('not') }, { k: 'all', l: 'All', n: n('all') }]} /></div>
+    <div className="toolbar"><Seg value={f} onChange={setF} items={[{ k: 'open', l: 'Open for me', n: n('open') }, { k: 'applied', l: 'Applied', n: n('applied') }, { k: 'not', l: 'Not eligible', n: n('not') }, { k: 'all', l: 'All', n: n('all') }]} /><span className="grow" /><label className="sortmenu"><span className="muted">Sort</span><select value={ord} onChange={(e) => setOrd(e.target.value)} aria-label="Sort by"><option value="new">Newest first</option><option value="soon">Deadline, soonest</option></select></label></div>
     <div className="card">{list.length ? list.map((d) => { const a = appFor(p, d.id); const left = daysLeft(d.deadline); return <div key={d.id} className="opp" style={{ cursor: 'pointer' }} onClick={() => nav(`/student/opportunities/${d.id}`)}>
       <div className="row" style={{ alignItems: 'flex-start', gap: 14 }}><CompanyLogo name={d.companyName} logoV={d.logoV} id={d.companyId} size={44} /><div><h4>{d.companyName}</h4><div className="small">{d.role} · {d.type}</div>
-        <div className="meta">{(d.ctc || d.ctcText) && <span>{d.ctcText || lpa(d.ctc)}</span>}{d.stipend && <span>Stipend {d.stipend}</span>}{d.location && <span>{d.location}</span>}{d.deadline && <span>Apply by {fmtShort(d.deadline)}</span>}{d.driveDate && <span>Drive {fmtShort(d.driveDate)}</span>}</div>
+        <div className="meta">{(d.ctc || d.ctcText) && <span>{d.ctcText || lpa(d.ctc)}</span>}{d.stipend && <span>Stipend {d.stipend}</span>}{d.location && <span>{d.location}</span>}{d.deadline && <span>Apply by {fmtShort(d.deadline)}</span>}{d.driveDate && <span>Drive {fmtShort(d.driveDate)}</span>}{d.roles?.length > 0 && <span><b>{d.roles.length} roles</b>: {d.roles.map((r) => r.name).join(', ')}</span>}</div>
         {!d.eligible && !a && <div className="xs mt8" style={{ color: 'var(--bad)' }}>{d.reasons[0]}{d.reasons.length > 1 ? ` (+${d.reasons.length - 1} more)` : ''}</div>}
         {d.jd?.skills?.length > 0 && <div className="row wrap mt8" style={{ gap: 4 }}>{d.jd.skills.slice(0, 5).map((x) => <Chip key={x}>{x}</Chip>)}</div>}
       </div></div>
@@ -125,6 +129,8 @@ function Opportunity() {
   const d = p.drives.find((x) => x.id === id);
   const a = d && appFor(p, d.id);
   const [applying, setApplying] = useState(false);
+  const [changing, setChanging] = useState(false);
+  const [cvChange, setCvChange] = useState(false);
   if (!d) return <Empty title="Opportunity not found" action={<button className="btn" onClick={() => nav('/student/opportunities')}>Back</button>} />;
   const applied = a && a.stage !== 'Withdrawn';
   const withdraw = async () => {
@@ -134,12 +140,18 @@ function Opportunity() {
   const canWithdraw = applied && p.settings.allowStudentWithdraw && d.allowWithdraw && ['Applied', 'Profile Submitted', d.stages[0], d.stages[1]].includes(a.stage) && !isClosed(a.stage);
   return <>
     <button className="btn ghost sm mb8" onClick={() => nav('/student/opportunities')}><Icon n="arrowL" />Opportunities</button>
-    <Head title={d.companyName} sub={`${d.role} · ${d.type}${d.location ? ' · ' + d.location : ''}`}>
+    <Head title={d.companyName} sub={[d.role, d.type, d.location].filter(Boolean).join(' · ')}>
       {!applied && d.open && d.eligible && <button className="btn primary" onClick={() => setApplying(true)}><Icon n="send" />Apply now</button>}
       {canWithdraw && <button className="btn" onClick={withdraw}>Withdraw</button>}
     </Head>
     <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,1.3fr) minmax(0,.7fr)' }}>
       <div className="col" style={{ gap: 16 }}>
+        {applied && d.roles?.length > 0 && <div className="card pad"><div className="row"><h3 className="grow" style={{ margin: 0 }}>{(a.roles || []).length > 1 ? 'Your role preferences' : 'Your role'}</h3>{d.open && !isClosed(a.stage) && <button className="btn sm" onClick={() => setChanging(true)}>Change</button>}</div>
+          {(a.roles || []).length ? <ol className="small" style={{ margin: '8px 0 0', paddingLeft: a.roles.length > 1 ? 20 : 0, listStyle: a.roles.length > 1 ? undefined : 'none' }}>{a.roles.map((x) => <li key={x}><b>{roleName(d, x) || 'Role removed'}</b>{a.role === x && a.roles.length > 1 ? <span className="muted"> · being considered</span> : null}</li>)}</ol> : <p className="small" style={{ color: 'var(--warn)', margin: '6px 0 0' }}>No role chosen yet.{d.open ? ' Click Change to choose.' : ''}</p>}
+        </div>}
+        {applied && <div className="card pad"><div className="row"><h3 className="grow" style={{ margin: 0 }}>Resume sent</h3>{d.open && !isClosed(a.stage) && <button className="btn sm" onClick={() => setCvChange(true)}>Change</button>}</div>
+          {a.resumeUrl || p.profile.resumeUrl ? <p className="small" style={{ margin: '8px 0 0' }}><a href={a.resumeUrl || p.profile.resumeUrl} target="_blank" rel="noreferrer"><Icon n="file" size={14} /> {a.resumeLabel || 'Main resume'}</a>{d.open ? <span className="muted"> · you can change it until applications close</span> : null}</p> : <p className="small" style={{ color: 'var(--warn)', margin: '6px 0 0' }}>No resume attached.{d.open ? ' Click Change to add one.' : ''}</p>}
+        </div>}
         {applied && <div className="card pad"><h3>Your application</h3>{a.hidden ? <p className="small muted" style={{ marginTop: -6 }}>Applied on {fmtDate(a.created)}. Results are awaited — the placement cell will publish them here.</p> : <Track drive={d} app={a} studentView />}</div>}
         {!applied && !d.eligible && <div className="note bad"><b>You are not eligible for this opportunity.</b><ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>{d.reasons.map((r) => <li key={r}>{r}</li>)}</ul>{d.reasons.some((r) => /profile|resume/i.test(r)) && <div className="mt8">Update your profile to fix the missing details.</div>}</div>}
         {!applied && d.eligible && !d.open && <div className="note warn">Applications are closed for this opportunity.</div>}
@@ -148,21 +160,35 @@ function Opportunity() {
       <div className="col" style={{ gap: 16 }}>
         {(d.mode || d.venue) && <div className="card pad"><h3>Drive venue</h3><p className="small" style={{ margin: 0 }}>{d.mode || ''}{d.venue ? ` · ${d.venue}` : ''}</p></div>}
         {Object.keys(d.rounds || {}).some((k) => d.rounds[k]?.date) && <div className="card pad"><h3>Round schedule</h3>{d.stages.filter((k) => d.rounds[k]?.date).map((k) => <div key={k} className="list-row" style={{ padding: '6px 0' }}><span className="grow">{k}</span><span className="small">{d.rounds[k].date}{d.rounds[k].venue ? ` · ${d.rounds[k].venue}` : ''}</span></div>)}</div>}
+        {d.roles?.length > 0 && <div className="card pad"><h3>Roles in this drive</h3><p className="small muted" style={{ marginTop: -6 }}>{d.roleMode === 'multi' && d.roles.length > 1 ? `Choose up to ${d.maxRoles || d.roles.length}, in order of preference.` : 'Choose one role when you apply.'}</p>
+          {d.roles.map((r) => <div key={r.id} className="list-row" style={{ padding: '8px 0', alignItems: 'flex-start' }}><div className="grow"><b>{r.name}</b>{r.note && <div className="xs muted">{r.note}</div>}</div><div className="small" style={{ textAlign: 'right' }}>{r.ctc ? lpa(r.ctc) : ''}{r.openings ? <div className="xs muted">{r.openings} openings</div> : null}</div></div>)}
+        </div>}
         <div className="card pad"><h3>Who can apply</h3><div className="row wrap">{describeEligibility(d.eligibility).map((x) => <Chip key={x}>{x}</Chip>)}</div></div>
       </div>
     </div>
     {applying && <ApplyModal d={d} onClose={() => setApplying(false)} />}
+    {changing && <ApplyModal d={d} change onClose={() => setChanging(false)} />}
+    {cvChange && <ChangeResume d={d} app={a} onClose={() => setCvChange(false)} />}
   </>;
 }
 
-function ApplyModal({ d, onClose }) {
+function ApplyModal({ d, onClose, change }) {
   const p = useP(); const toast = useToast(); const nav = useNavigate();
+  const mine = p.apps.find((a) => a.driveId === d.id);
+  const [roles, setRoles] = useState(() => (mine?.roles || []).filter((x) => d.roles?.some((r) => r.id === x)));
+  const needRole = (d.roles || []).length > 0;
+  const [cv, setCv] = useState(() => ({ url: p.profile.resumeUrl || '', label: 'Main resume' }));
   const [ans, setAns] = useState(() => Object.fromEntries((p.apps.find((a) => a.driveId === d.id)?.answers ? Object.entries(p.apps.find((a) => a.driveId === d.id).answers) : [])));
   const [ok, setOk] = useState(false);
   const [busy, setBusy] = useState(false);
   const c = p.completeness;
-  const go = async () => { setBusy(true); try { p.set(await post(`me/apply/${d.id}`, { answers: ans })); toast(`Applied to ${d.companyName}`); onClose(); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); } };
-  return <Modal size="wide" title={`Apply to ${d.companyName}`} sub={d.role} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok || busy} onClick={go}>{busy ? 'Submitting…' : 'Submit application'}</button></>}>
+  const go = async () => { setBusy(true); try { p.set(await post(`me/apply/${d.id}`, change ? { changeRoles: true, roles } : { answers: ans, roles, resumeUrl: cv.url, resumeLabel: cv.label })); toast(change ? 'Role choice updated' : `Applied to ${d.companyName}`); onClose(); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); } };
+  if (change) return <Modal title={`Your role at ${d.companyName}`} sub="You can change this until applications close." onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!roles.length || busy} onClick={go}>{busy ? 'Saving…' : 'Save choice'}</button></>}>
+    <RolePicker d={d} value={roles} onChange={setRoles} />
+  </Modal>;
+  return <Modal size="wide" title={`Apply to ${d.companyName}`} sub={d.role} onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok || busy || (needRole && !roles.length) || (d.eligibility?.requireResume !== false && !/^https:\/\/\S+$/i.test(cv.url))} onClick={go}>{busy ? 'Submitting…' : 'Submit application'}</button></>}>
+    {needRole && <div className="mb"><RolePicker d={d} value={roles} onChange={setRoles} /></div>}
+    <div className="mb"><ResumePicker value={cv} onChange={setCv} /></div>
     <div className="note mb">Your profile is sent with this application. Check it is up to date: {fullName(p.profile)}, {p.profile.course} {p.profile.spec1 ? `(${p.profile.spec1}${p.profile.spec2 ? ' / ' + p.profile.spec2 : ''})` : ''}, UG {p.profile.ugPct || '—'}%, current programme {p.profile.pgPct || '—'}%{p.profile.resumeUrl ? <>, <a href={p.profile.resumeUrl} target="_blank" rel="noreferrer">resume</a></> : ', no resume link'}.{' '}{c.pct < 100 && <a href="#" onClick={(e) => { e.preventDefault(); nav('/student/profile'); }}>Edit profile</a>}</div>
     {(d.questions || []).length > 0 && <div className="col" style={{ gap: 14 }}>{d.questions.map((q) => <Field key={q.id} label={q.label} req={q.required}>
       {q.type === 'yesno' ? <select className="select" value={ans[q.id] || ''} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })}><option value="">Select…</option><option>Yes</option><option>No</option></select>
@@ -182,7 +208,7 @@ function Applications() {
   return <>
     <Head title="My applications" sub="Each application with the round you are in. Updated by the placement cell as results come in." />
     {list.length ? <div className="col" style={{ gap: 12 }}>{list.map((a) => { const d = p.drives.find((x) => x.id === a.driveId); if (!d) return null; return <div key={a.id} className="card pad">
-      <div className="row" style={{ cursor: 'pointer', gap: 12 }} onClick={() => nav(`/student/opportunities/${d.id}`)}><CompanyLogo name={d.companyName} logoV={d.logoV} id={d.companyId} size={40} /><div className="grow"><b className="serif" style={{ fontSize: 17 }}>{d.companyName}</b><div className="small muted">{d.role} · applied {fmtDate(a.created)}</div></div>{fresh.has(a.id) && <Chip tone="brand"><span className="new-dot" style={{ background: 'currentColor' }} />Updated</Chip>}<StageChip drive={d} stage={stuStage(d, a)} student /></div>
+      <div className="row" style={{ cursor: 'pointer', gap: 12 }} onClick={() => nav(`/student/opportunities/${d.id}`)}><CompanyLogo name={d.companyName} logoV={d.logoV} id={d.companyId} size={40} /><div className="grow"><b className="serif" style={{ fontSize: 17 }}>{d.companyName}</b><div className="small muted">{(a.roles || []).length ? a.roles.map((x) => roleName(d, x)).filter(Boolean).join(' › ') : d.role} · applied {fmtDate(a.created)}</div></div>{fresh.has(a.id) && <Chip tone="brand"><span className="new-dot" style={{ background: 'currentColor' }} />Updated</Chip>}<StageChip drive={d} stage={stuStage(d, a)} student /></div>
       {a.hidden ? <p className="small muted mb8">Results awaited.</p> : <details className="mt8" open={!isClosed(a.stage) && !reachedOffer(d, a.stage)}><summary className="small" style={{ cursor: 'pointer' }}>Progress</summary><Track drive={d} app={a} studentView /></details>}
     </div>; })}</div> : <div className="card"><Empty title="No applications yet" action={<button className="btn primary" onClick={() => nav('/student/opportunities')}>See opportunities</button>}>Apply to an opportunity and follow each round here.</Empty></div>}
   </>;
@@ -226,6 +252,7 @@ function Profile() {
         : <div className="note ok mb">You can edit your profile. Fields with a lock are managed by the placement cell.</div>}
     {openReqs.length > 0 && <div className="note warn mb">{openReqs.length} correction {openReqs.length === 1 ? 'request is' : 'requests are'} waiting for the placement cell.</div>}
     {p.requests.filter((r) => r.status !== 'Open' && r.reply).slice(0, 3).map((r) => <div key={r.id} className="note mb">Placement cell replied ({fmtDT(r.resolvedAt)}): {r.reply}</div>)}
+    {!edit && <ResumeLibrary />}
     {edit ? <>
       <ProfileForm value={edit} onChange={setEdit} editable={p.editable} structure={p.settings.structure} />
       <div className="row mt" style={{ position: 'sticky', bottom: 0, background: 'var(--paper)', padding: '12px 0', borderTop: '1px solid var(--rule)' }}><button className="btn primary" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save profile'}</button><button className="btn" onClick={() => setEdit(null)}>Cancel</button></div>
@@ -235,4 +262,89 @@ function Profile() {
       <Field label="What should change?" req style={{ marginTop: 12 }}><textarea className="textarea" value={req.message} onChange={(e) => setReq({ ...req, message: e.target.value })} placeholder="e.g. My UG percentage is 78.4, not 74.8. Marks card attached on the drive link." /></Field>
     </Modal>}
   </>;
+}
+
+// Choose one role, or several in order of preference.
+function RolePicker({ d, value, onChange }) {
+  const multi = d.roleMode === 'multi' && d.roles.length > 1;
+  const max = multi ? (+d.maxRoles || d.roles.length) : 1;
+  const toggle = (id) => {
+    if (!multi) return onChange([id]);
+    if (value.includes(id)) return onChange(value.filter((x) => x !== id));
+    if (value.length >= max) return;
+    onChange([...value, id]);
+  };
+  const move = (i, dir) => { const l = [...value]; const j = i + dir; if (j < 0 || j >= l.length) return; [l[i], l[j]] = [l[j], l[i]]; onChange(l); };
+  return <div>
+    <div style={{ fontWeight: 600, marginBottom: 4 }}>{multi ? `Choose the roles you want (up to ${max}), then put them in order of preference` : 'Choose the role you are applying for'}<span className="req" style={{ color: 'var(--bad)' }}> *</span></div>
+    <div className="role-pick">{d.roles.map((r) => { const i = value.indexOf(r.id); const on = i >= 0; return <label key={r.id} className={`role-opt ${on ? 'on' : ''}`}>
+      <input type={multi ? 'checkbox' : 'radio'} name={`role-${d.id}`} checked={on} disabled={multi && !on && value.length >= max} onChange={() => toggle(r.id)} />
+      <span className="grow"><b>{r.name}</b>{r.note && <span className="xs muted" style={{ display: 'block' }}>{r.note}</span>}</span>
+      <span className="small" style={{ textAlign: 'right' }}>{r.ctc ? lpa(r.ctc) : ''}{r.openings ? <span className="xs muted" style={{ display: 'block' }}>{r.openings} openings</span> : null}</span>
+      {multi && on && <span className="rank">{i + 1}</span>}
+    </label>; })}</div>
+    {multi && value.length > 1 && <div className="mt8"><div className="small muted mb8">Your order of preference</div>{value.map((x, i) => <div key={x} className="row" style={{ padding: '4px 0' }}><span className="rank">{i + 1}</span><span className="grow">{roleName(d, x)}</span><button type="button" className="btn icon sm ghost" aria-label="Move up" disabled={i === 0} onClick={() => move(i, -1)}><Icon n="up" size={14} /></button><button type="button" className="btn icon sm ghost" aria-label="Move down" disabled={i === value.length - 1} onClick={() => move(i, 1)}><Icon n="down" size={14} /></button></div>)}</div>}
+  </div>;
+}
+
+// Which resume goes with an application: the main one, a saved version, or a link just for this one.
+function ResumePicker({ value, onChange }) {
+  const p = useP();
+  const list = resumeChoices(p.profile);
+  const known = list.find((r) => r.url === value.url);
+  const [other, setOther] = useState(!known && !!value.url);
+  return <div>
+    <div style={{ fontWeight: 600, marginBottom: 4 }}>Resume for this application</div>
+    <div className="role-pick">
+      {list.map((r) => <label key={r.id} className={`role-opt ${!other && value.url === r.url ? 'on' : ''}`}>
+        <input type="radio" name="cv" checked={!other && value.url === r.url} onChange={() => { setOther(false); onChange({ url: r.url, label: r.label }); }} />
+        <span className="grow"><b>{r.label}</b><span className="xs muted trunc" style={{ display: 'block', maxWidth: 520 }}>{r.url}</span></span>
+        <a className="small" href={r.url} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Open</a>
+      </label>)}
+      <label className={`role-opt ${other ? 'on' : ''}`}>
+        <input type="radio" name="cv" checked={other} onChange={() => { setOther(true); onChange({ url: '', label: 'Uploaded for this application' }); }} />
+        <span className="grow"><b>A different resume, just for this application</b>
+          {other && <input className="input mt8" autoFocus placeholder="Paste a Google Drive link (set to “Anyone with the link”)" value={value.url} onChange={(e) => onChange({ url: e.target.value.trim(), label: 'Uploaded for this application' })} />}
+        </span>
+      </label>
+    </div>
+    {!list.length && !other && <p className="xs" style={{ color: 'var(--warn)', margin: '6px 0 0' }}>You have no resume on your profile yet. Choose “A different resume” and paste a link.</p>}
+    {other && value.url && !/^https:\/\/\S+$/i.test(value.url) && <p className="xs" style={{ color: 'var(--bad)', margin: '6px 0 0' }}>Paste the full link, starting with https://</p>}
+  </div>;
+}
+
+function ChangeResume({ d, app, onClose }) {
+  const p = useP(); const toast = useToast();
+  const [cv, setCv] = useState({ url: app.resumeUrl || p.profile.resumeUrl || '', label: app.resumeLabel || 'Main resume' });
+  const [busy, setBusy] = useState(false);
+  const ok = /^https:\/\/\S+$/i.test(cv.url);
+  const go = async () => { setBusy(true); try { p.set(await post(`me/apply/${d.id}`, { changeResume: true, resumeUrl: cv.url, resumeLabel: cv.label })); toast('Resume updated for this application'); onClose(); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); } };
+  return <Modal title={`Resume for ${d.companyName}`} sub="The placement cell and the company see the resume you pick here for this application." onClose={onClose} footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={!ok || busy} onClick={go}>{busy ? 'Saving…' : 'Use this resume'}</button></>}>
+    <ResumePicker value={cv} onChange={setCv} />
+  </Modal>;
+}
+
+// Several resume versions kept on the profile (e.g. one for Finance roles, one for Marketing).
+function ResumeLibrary() {
+  const p = useP(); const toast = useToast();
+  const [list, setList] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const saved = p.profile.resumes || [];
+  const save = async (resumes, main) => { setBusy(true); try { p.set(await api('me/resumes', { method: 'PUT', body: { resumes, ...(main ? { main } : {}) } })); toast(main ? 'Main resume changed' : 'Resumes saved'); setList(null); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); } };
+  const l = list || saved;
+  return <div className="card pad mb">
+    <div className="row"><h3 className="grow" style={{ margin: 0 }}>My resumes</h3>{!list && <button className="btn sm" onClick={() => setList(saved.length ? saved.map((r) => ({ ...r })) : [{ label: '', url: '' }])}><Icon n="edit" />{saved.length ? 'Edit' : 'Add versions'}</button>}</div>
+    <p className="small muted" style={{ margin: '4px 0 12px' }}>Keep up to 6 versions (for example one for Finance roles and one for Marketing). When you apply, you choose which one to send. Use Google Drive links set to “Anyone with the link”.</p>
+    {p.profile.resumeUrl && <div className="list-row" style={{ padding: '8px 0' }}><Icon n="file" /><b className="grow">Main resume <span className="xs muted" style={{ fontWeight: 400 }}>(on your profile)</span></b><a className="small" href={p.profile.resumeUrl} target="_blank" rel="noreferrer">Open</a></div>}
+    {!list ? saved.map((r) => <div key={r.id} className="list-row" style={{ padding: '8px 0' }}><Icon n="file" /><span className="grow"><b>{r.label}</b></span><a className="small" href={r.url} target="_blank" rel="noreferrer">Open</a>{r.url !== p.profile.resumeUrl && <button className="btn sm ghost" disabled={busy} onClick={() => save(saved, r.url)}>Make main</button>}</div>)
+      : <div className="col" style={{ gap: 8 }}>
+        {l.map((r, i) => <div key={i} className="row wrap" style={{ gap: 8 }}>
+          <input className="input" style={{ flex: '0 1 200px' }} placeholder="Name, e.g. Finance resume" value={r.label} onChange={(e) => { const x = [...l]; x[i] = { ...r, label: e.target.value }; setList(x); }} aria-label="Resume name" />
+          <input className="input" style={{ flex: '1 1 320px' }} placeholder="https://drive.google.com/…" value={r.url} onChange={(e) => { const x = [...l]; x[i] = { ...r, url: e.target.value.trim() }; setList(x); }} aria-label="Resume link" />
+          <button className="btn ghost danger sm" onClick={() => setList(l.filter((_, k) => k !== i))}>Remove</button>
+        </div>)}
+        <div className="row wrap">{l.length < 6 && <button className="btn sm" onClick={() => setList([...l, { label: '', url: '' }])}><Icon n="plus" />Add another</button>}<span className="grow" /><button className="btn sm" onClick={() => setList(null)}>Cancel</button><button className="btn sm primary" disabled={busy || l.some((r) => r.url && !/^https:\/\/\S+$/i.test(r.url))} onClick={() => save(l.filter((r) => r.url))}>Save resumes</button></div>
+      </div>}
+    {!p.profile.resumeUrl && !saved.length && !list && <p className="small" style={{ color: 'var(--warn)', margin: 0 }}>No resume yet. Add your main resume in your profile, or add a version here.</p>}
+  </div>;
 }
