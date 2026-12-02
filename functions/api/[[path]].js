@@ -16,7 +16,7 @@ import { cleanStructure } from '../../shared/structure.js';
 import { formHook, driveForm, intakeRoute } from '../_lib/intake.js';
 import { hasRoles, roleMode, maxRoles, validRoles, roleName, roleById } from '../../shared/roles.js';
 import { cleanUrl, cleanResumes } from '../../shared/resumes.js';
-import { mailRoute, notifyDrive, notifyRest, createDriveForm, connectDriveForm } from '../_lib/mail.js';
+import { mailRoute, notifyDrive, notifyRest, createDriveForm, connectDriveForm, syncDriveForm } from '../_lib/mail.js';
 import { aiStatus, aiReadJD } from '../_lib/ai.js';
 import { isPast } from '../../shared/time.js';
 
@@ -377,6 +377,7 @@ async function driveRoutes(env, request, seg, me, settings) {
   const drive = await get(env, 'drives', id);
   if (!drive) throw new HttpError(404, 'Opportunity not found');
 
+  if (seg[2] === 'form' && seg[3] === 'sync' && m === 'POST') { needWriter(me); return syncDriveForm(env, drive, me, new URL(request.url).origin); }
   if (seg[2] === 'form' && seg[3] === 'connect' && m === 'POST') { needWriter(me); return connectDriveForm(env, request, drive, me, new URL(request.url).origin); }
   if (seg[2] === 'form' && seg[3] === 'create' && m === 'POST') { needWriter(me); return createDriveForm(env, drive, me, new URL(request.url).origin); }
   if (seg[2] === 'form' && m === 'POST') return driveForm(env, request, drive, me);

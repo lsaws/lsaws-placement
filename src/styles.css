@@ -741,3 +741,5 @@ html[data-theme="dark"] .clogo:not(:has(img)) { background: var(--sunk); color: 
 .af-cur { display: block; font-size: 11.5px; color: var(--warn); margin-top: 2px; }
 .af-notes { margin: 0; padding-left: 16px; }
 @media (max-width: 800px) { .af-in, .af-grid { grid-template-columns: 1fr; } .af-row { grid-template-columns: 18px 110px minmax(0, 1fr); } .af-text { min-height: 200px; } }
+.exp-h { font-size: 13px; color: var(--ink-2); margin: 0 0 8px; font-weight: 600; }
+.trunc2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

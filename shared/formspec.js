@@ -5,6 +5,8 @@ import { describeEligibility } from './eligibility.js';
 import { programmesOf, specialisationsOf } from './structure.js';
 import { stageList } from './stages.js';
 import { fmtDeadline } from './time.js';
+import { mapHeaders } from './fields.js';
+import { ROLE_QUESTION } from './roles.js';
 
 const uniq = (a) => [...new Set(a.filter(Boolean))];
 const clean = (s, n = 300) => String(s ?? '').replace(/\*\*/g, '').replace(/\s+\n/g, '\n').trim().slice(0, n);
@@ -19,7 +21,7 @@ function roleItem(d) {
   return [{ type: 'grid', title: 'Role preference', help: 'Pick your first choice in the first row. Leave lower rows empty if you want fewer roles.', rows, columns: roles }];
 }
 
-function questionItems(d) {
+export function questionItems(d) {
   return (d.questions || []).filter((q) => q && q.label).map((q) => {
     const base = { title: clean(q.label, 280), required: !!q.required };
     if (q.type === 'yesno') return { ...base, type: 'choice', choices: ['Yes', 'No'] };
@@ -127,6 +129,45 @@ export function buildFormSpec(d, settings = {}) {
   };
 }
 
+// What a form must match: roles and the opportunity's own questions. When this changes after the form was made,
+// the Google Form tab offers to update the form.
+export function formSig(d) {
+  return JSON.stringify([(d.roles || []).map((r) => r.name), d.roleMode === 'multi' ? +d.maxRoles || 0 : 1, (d.questions || []).map((q) => [q.label, q.type, q.options || '', !!q.required])]);
+}
+
+const normT = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+// Same question, worded slightly differently? ("…the company portal?" and "…the company portal (link in the description)?")
+const qKey = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+export function sameQuestion(a, b) { const x = qKey(a), y = qKey(b); if (!x || !y) return false; return x === y || (x.length >= 12 && y.startsWith(x)) || (y.length >= 12 && x.startsWith(y)); }
+// A connected form's own questions → new questions for the opportunity (profile fields, role, resume, name,
+// email and declaration are left out: the portal already handles those).
+export function importFormItems(d, items) {
+  const have = new Set((d.questions || []).map((q) => normT(q.label)));
+  const similar = (t) => (d.questions || []).some((q) => sameQuestion(q.label, t));
+  const list = (Array.isArray(items) ? items : []).filter((x) => x && x.title).slice(0, 120);
+  const { map } = mapHeaders(list.map((x) => x.title));
+  const out = [];
+  for (const it of list) {
+    const t = String(it.title).replace(/\s+/g, ' ').trim().slice(0, 280);
+    const type = String(it.type || '').toUpperCase();
+    const roleNames = (d.roles || []).map((r) => normT(r.name));
+    const isRoleQ = ROLE_QUESTION.test(t) && (/GRID/.test(type) || (it.choices || []).some((c) => roleNames.includes(normT(c))) || /^(role|position|profile)s?\s*(applying for|applied for|preference|preferred|choice)?\s*\??$/i.test(t));
+    if (!t || have.has(normT(t)) || similar(t) || map[it.title] || isRoleQ) continue;
+    if (/declar|resume|\bcv\b|email address|^e-?mail$|consent|i (confirm|agree|hereby)/i.test(t)) continue;
+    if (/GRID|SECTION|PAGE_BREAK|IMAGE|VIDEO/.test(type)) continue;
+    const ch = (it.choices || []).map((c) => String(c).replace(/,/g, ' ').trim()).filter(Boolean).slice(0, 40);
+    let q;
+    if (/MULTIPLE_CHOICE|LIST/.test(type) && ch.length) q = ch.length === 2 && ch.map((c) => c.toLowerCase()).sort().join() === 'no,yes' ? { type: 'yesno', options: '' } : { type: 'select', options: ch.join(', ') };
+    else if (/PARAGRAPH/.test(type)) q = { type: 'textarea', options: '' };
+    else if (/FILE_UPLOAD/.test(type)) q = { type: 'url', options: '' };
+    else q = { type: 'text', options: '' };
+    out.push({ id: 'q' + Math.random().toString(36).slice(2, 9), label: t, required: !!it.required, fromForm: true, ...q });
+    have.add(normT(t));
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
 // Apps Script that turns a spec into a Google Form. Shared by the per-opportunity script and the account web app.
 // (Plain functions without template strings so it can be embedded as text.)
 export const FORM_BUILDER_GS = String.raw`
@@ -206,6 +247,40 @@ function addPortalQuestions_(form, roles, picks) {
     if (!old) { form.moveItem(g.getIndex(), pos++); added.push('Role preference'); }
   }
   return added;
+}
+
+/** Adds the opportunity's own questions that the form doesn't have yet (matched by title). Returns titles added. */
+function syncPortalQuestions_(form, items) {
+  var key = function (t) { return String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim(); };
+  var same = function (a, b) { var x = key(a), y = key(b); return !!x && !!y && (x === y || (x.length >= 12 && y.indexOf(x) === 0) || (y.length >= 12 && x.indexOf(y) === 0)); };
+  var list = form.getItems();
+  var added = [];
+  (items || []).forEach(function (q) {
+    var ex = null; list.forEach(function (i) { if (!ex && same(i.getTitle(), q.title)) ex = i; });
+    if (ex) {
+      try { if (q.type === 'choice' && ex.getType() === FormApp.ItemType.MULTIPLE_CHOICE) ex.asMultipleChoiceItem().setChoiceValues(q.choices); } catch (err) { /* leave it */ }
+      return;
+    }
+    addItem_(form, q, false); added.push(q.title);
+  });
+  return added;
+}
+
+/** The form's questions, so the portal can add the ones it doesn't have. */
+function formItems_(form) {
+  return form.getItems().map(function (it) {
+    var t = String(it.getType());
+    var o = { title: it.getTitle(), type: t, required: false, choices: [] };
+    try {
+      if (t === 'MULTIPLE_CHOICE') { var m = it.asMultipleChoiceItem(); o.required = m.isRequired(); o.choices = m.getChoices().map(function (c) { return c.getValue(); }); }
+      else if (t === 'LIST') { var l = it.asListItem(); o.required = l.isRequired(); o.choices = l.getChoices().map(function (c) { return c.getValue(); }); }
+      else if (t === 'CHECKBOX') { var c2 = it.asCheckboxItem(); o.required = c2.isRequired(); o.choices = c2.getChoices().map(function (c) { return c.getValue(); }); }
+      else if (t === 'TEXT') o.required = it.asTextItem().isRequired();
+      else if (t === 'PARAGRAPH_TEXT') o.required = it.asParagraphTextItem().isRequired();
+      else if (t === 'DATE') o.required = it.asDateItem().isRequired();
+    } catch (err) { /* keep the basics */ }
+    return o;
+  }).filter(function (o) { return ['SECTION_HEADER', 'PAGE_BREAK', 'IMAGE', 'VIDEO'].indexOf(o.type) < 0; }).slice(0, 120);
 }
 
 /** Collects one response as question/answer pairs for the portal. */

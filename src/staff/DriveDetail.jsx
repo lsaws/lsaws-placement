@@ -11,6 +11,7 @@ import { downloadXlsx, downloadJson, readSheets, readAny } from '../lib/sheets.j
 import { JDView } from '../components/JobDescription.jsx';
 import FormIntake from './FormIntake.jsx';
 import { hasRoles, roleName, ROLE_QUESTION } from '../../shared/roles.js';
+import { sameQuestion } from '../../shared/formspec.js';
 import ShareKit from './ShareKit.jsx';
 import PublishPreview, { emailAfterPublish } from './PublishPreview.jsx';
 import { DS_TONE, driveCounts } from './Drives.jsx';
@@ -38,7 +39,7 @@ const flagWhy = (x, a, el) => (x === 'Not eligible' ? ((el ? el.reasons : a.form
 export function splitAnswers(d, answers) {
   const keys = Object.keys(answers || {});
   const norm = (x) => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
-  const qOf = (k) => (d.questions || []).find((x) => x.id === k || norm(x.label) === norm(k));
+  const qOf = (k) => (d.questions || []).find((x) => x.id === k || norm(x.label) === norm(k) || sameQuestion(x.label, k));
   const { map } = mapHeaders(keys.filter((k) => !qOf(k) && !ROLE_QUESTION.test(k)));
   const own = [], typed = [];
   for (const k of keys) {
@@ -474,21 +475,38 @@ function ImportResponses({ d, onDone }) {
 
 /* ---------- export for company ---------- */
 const EXP_DEFAULT = ['regNo', 'firstName', 'lastName', 'gender', 'dob', 'email', 'mobile', 'course', 'spec1', 'spec2', 'tenthPct', 'twelfthPct', 'ugCourse', 'ugPct', 'pgPct', 'city', 'state', 'languages', 'resumeUrl'];
+// Answer columns for the company file: one per question of the opportunity (portal answers by id and Google Form
+// answers by title end up in the same column), then the form's other questions, then (optional) typed profile details.
+function answerColumns(d, apps) {
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const allKeys = [...new Set(apps.flatMap((a) => Object.keys(a.answers || {})))];
+  const used = new Set();
+  const cols = [];
+  for (const q of d.questions || []) {
+    const byTitle = allKeys.filter((k) => k !== q.id && (norm(k) === norm(q.label) || sameQuestion(k, q.label)));
+    byTitle.forEach((k) => used.add(k)); used.add(q.id);
+    cols.push({ k: 'q:' + q.id, label: q.label, group: 'q', get: (a) => a.answers?.[q.id] ?? byTitle.map((k) => a.answers?.[k]).find((v) => v != null && v !== '') ?? '' });
+  }
+  const rest = allKeys.filter((k) => !used.has(k));
+  const typed = new Set(splitAnswers(d, Object.fromEntries(rest.map((k) => [k, '']))).typed.map((x) => x.q));
+  for (const k of rest) cols.push({ k: 'a:' + k, label: k, group: typed.has(k) ? 'typed' : 'form', get: (a) => a.answers?.[k] ?? '' });
+  return cols;
+}
+
 function ExportModal({ d, apps, onClose }) {
   const st = useStore();
   const elOf = (a) => { const s = st.sById.get(a.studentId); return s ? candElig(st, d, a, s) : { ok: true, reasons: [] }; };
   const [cols, setCols] = useState(EXP_DEFAULT);
   const [withStage, setWithStage] = useState(true);
-  const [withAns, setWithAns] = useState(true);
-  const qs = d.questions || [];
-  const [withTyped, setWithTyped] = useState(false);
-  const allKeys = [...new Set(apps.flatMap((a) => Object.keys(a.answers || {})))];
-  const typedKeys = new Set(splitAnswers(d, Object.fromEntries(allKeys.map((k) => [k, '']))).typed.map((x) => x.q));
-  const ansKeys = allKeys.filter((k) => withTyped || !typedKeys.has(k));
+  const ansCols = useMemo(() => answerColumns(d, apps), [d, apps]);
+  const [ans, setAns] = useState(() => new Set(ansCols.filter((c) => c.group !== 'typed').map((c) => c.k)));
+  const picked = ansCols.filter((c) => ans.has(c.k));
+  const toggle = (k, on) => { const n = new Set(ans); if (on) n.add(k); else n.delete(k); setAns(n); };
+  const setGroup = (g, on) => { const n = new Set(ans); ansCols.filter((c) => c.group === g).forEach((c) => (on ? n.add(c.k) : n.delete(c.k))); setAns(n); };
   const fname = `${d.companyName.replace(/[^\w]+/g, '-')}-${(d.role || '').replace(/[^\w]+/g, '-')}-candidates-${todayISO()}`;
   const go = () => {
-    const head = ['S. No', ...cols.map((k) => FIELD[k].label), ...(withAns ? ansKeys.map((k) => qs.find((q) => q.id === k)?.label || k) : []), ...(withStage ? ['Round', 'Attendance', 'Applied on', 'Applied through', 'Eligibility', 'Flags', 'Resume version'] : []), ...(hasRoles(d) ? ['Role', 'Role preferences'] : [])];
-    const rows = apps.map((a, i) => { const s = st.sById.get(a.studentId) || {}; return [i + 1, ...cols.map((k) => (k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? '')), ...(withAns ? ansKeys.map((k) => a.answers?.[k] ?? '') : []), ...(withStage ? (() => { const el = elOf(a); return [a.stage, a.attendance || '', String(a.created || '').slice(0, 10), SOURCE_LABEL[a.source] || 'Added by team', el.ok ? 'Eligible' : `Not eligible: ${el.reasons.join('; ')}`, appFlags(a, el).join(', '), a.resumeLabel || 'Main resume']; })() : []), ...(hasRoles(d) ? [roleName(d, a.role), rolesText(d, a)] : [])]; });
+    const head = ['S. No', ...cols.map((k) => FIELD[k].label), ...picked.map((c) => c.label), ...(withStage ? ['Round', 'Attendance', 'Applied on', 'Applied through', 'Eligibility', 'Flags', 'Resume version'] : []), ...(hasRoles(d) ? ['Role', 'Role preferences'] : [])];
+    const rows = apps.map((a, i) => { const s = st.sById.get(a.studentId) || {}; return [i + 1, ...cols.map((k) => (k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? '')), ...picked.map((c) => String(c.get(a) ?? '')), ...(withStage ? (() => { const el = elOf(a); return [a.stage, a.attendance || '', String(a.created || '').slice(0, 10), SOURCE_LABEL[a.source] || 'Added by team', el.ok ? 'Eligible' : `Not eligible: ${el.reasons.join('; ')}`, appFlags(a, el).join(', '), a.resumeLabel || 'Main resume']; })() : []), ...(hasRoles(d) ? [roleName(d, a.role), rolesText(d, a)] : [])]; });
     const sheets = [{ name: 'All candidates', rows: [head, ...rows] }];
     // one sheet per role (by the role each candidate is being considered for)
     if (hasRoles(d)) for (const r of d.roles) { const mine = rows.filter((_, i) => apps[i].role === r.id).map((row, k) => [k + 1, ...row.slice(1)]); if (mine.length) sheets.push({ name: r.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31), rows: [head, ...mine] }); }
@@ -496,12 +514,18 @@ function ExportModal({ d, apps, onClose }) {
     onClose();
   };
   const goJson = () => {
-    downloadJson(`${fname}.json`, { opportunity: { company: d.companyName, role: d.role, type: d.type, ctc: d.ctc, driveDate: d.driveDate, rounds: stageList(d) }, exportedAt: new Date().toISOString(), candidates: apps.map((a) => { const s = st.sById.get(a.studentId) || {}; return { ...Object.fromEntries(cols.map((k) => [k, k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? ''])), ...(withAns ? { answers: Object.fromEntries(Object.entries(a.answers || {}).filter(([k]) => withTyped || !typedKeys.has(k)).map(([k, v]) => [qs.find((q) => q.id === k)?.label || k, v])) } : {}), ...(withStage ? { round: a.stage, attendance: a.attendance || '', appliedOn: String(a.created || '').slice(0, 10), appliedThrough: SOURCE_LABEL[a.source] || 'Added by team', eligible: elOf(a).ok, notEligibleBecause: elOf(a).reasons, flags: appFlags(a, elOf(a)), ...(hasRoles(d) ? { role: roleName(d, a.role), rolePreferences: (a.roles || []).map((x) => roleName(d, x)) } : {}), history: (a.history || []).map((h) => ({ round: h.stage, at: h.at })) } : {}) }; }) });
+    downloadJson(`${fname}.json`, { opportunity: { company: d.companyName, role: d.role, type: d.type, ctc: d.ctc, driveDate: d.driveDate, rounds: stageList(d) }, exportedAt: new Date().toISOString(), candidates: apps.map((a) => { const s = st.sById.get(a.studentId) || {}; return { ...Object.fromEntries(cols.map((k) => [k, k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? ''])), ...(picked.length ? { answers: Object.fromEntries(picked.map((c) => [c.label, c.get(a) ?? ''])) } : {}), ...(withStage ? { round: a.stage, attendance: a.attendance || '', appliedOn: String(a.created || '').slice(0, 10), appliedThrough: SOURCE_LABEL[a.source] || 'Added by team', eligible: elOf(a).ok, notEligibleBecause: elOf(a).reasons, flags: appFlags(a, elOf(a)), ...(hasRoles(d) ? { role: roleName(d, a.role), rolePreferences: (a.roles || []).map((x) => roleName(d, x)) } : {}), history: (a.history || []).map((h) => ({ round: h.stage, at: h.at })) } : {}) }; }) });
     onClose();
   };
+  const groups = [['q', 'Questions of this opportunity', 'Answered on the portal or in the Google Form'], ['form', 'Other Google Form questions', 'Asked in the form only'], ['typed', 'Details typed in the Google Form', 'Name, marks, programme… as the student typed them. The college record above is usually what companies want.']];
   return <Modal size="wide" title={`Export ${apps.length} candidates`} sub="Choose the columns the company asked for. Private ID numbers are never included." onClose={onClose} footer={<><button className="btn" onClick={() => setCols(EXP_DEFAULT)}>Default columns</button><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn" onClick={goJson}>Download JSON</button><button className="btn primary" onClick={go}><Icon n="down" />Download Excel</button></>}>
+    <h4 className="exp-h">Student details (from the college record)</h4>
     <div className="form-grid">{FIELDS.filter((f) => !f.sensitive).map((f) => <label key={f.key} className="check small"><input type="checkbox" checked={cols.includes(f.key)} onChange={(e) => setCols(e.target.checked ? FIELDS.map((x) => x.key).filter((k) => k === f.key || cols.includes(k)) : cols.filter((k) => k !== f.key))} />{f.label}</label>)}</div>
-    <div className="row wrap mt"><label className="check"><input type="checkbox" checked={withAns} onChange={(e) => setWithAns(e.target.checked)} />Answers to this opportunity’s questions</label>{typedKeys.size > 0 && withAns && <label className="check"><input type="checkbox" checked={withTyped} onChange={(e) => setWithTyped(e.target.checked)} />Also the details as typed in the form ({typedKeys.size} columns; college records are used otherwise)</label>}<label className="check"><input type="checkbox" checked={withStage} onChange={(e) => setWithStage(e.target.checked)} />Round, attendance and applied date</label></div>
+    {groups.map(([g, title, hint]) => { const l = ansCols.filter((c) => c.group === g); if (!l.length) return null; const on = l.filter((c) => ans.has(c.k)).length; return <div key={g} className="mt">
+      <div className="row wrap" style={{ gap: 8 }}><h4 className="exp-h" style={{ margin: 0 }}>{title}</h4><span className="xs muted grow">{hint}</span><button className="btn ghost sm" onClick={() => setGroup(g, on < l.length)}>{on < l.length ? 'Select all' : 'Clear'}</button></div>
+      <div className="form-grid mt8">{l.map((c) => <label key={c.k} className="check small" title={c.label}><input type="checkbox" checked={ans.has(c.k)} onChange={(e) => toggle(c.k, e.target.checked)} /><span className="trunc">{c.label}</span></label>)}</div>
+    </div>; })}
+    <div className="row wrap mt"><label className="check"><input type="checkbox" checked={withStage} onChange={(e) => setWithStage(e.target.checked)} />Round, attendance, applied date, eligibility</label></div>
   </Modal>;
 }
 

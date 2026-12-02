@@ -5,7 +5,7 @@ import { Icon, Chip, Empty, Field, SearchBox, Menu, Modal, useToast, confirm } f
 import { get, post, patch } from '../lib/api.js';
 import { fmtDT, copy } from '../lib/format.js';
 import { fullName } from '../../shared/fields.js';
-import { buildFormSpec, FORM_BUILDER_GS } from '../../shared/formspec.js';
+import { buildFormSpec, FORM_BUILDER_GS, questionItems, formSig } from '../../shared/formspec.js';
 
 // The Apps Script for one opportunity. createForm builds the full default form and connects it in one run;
 // setUp connects a form the team already has (run from inside that form).
@@ -27,6 +27,7 @@ const PORTAL_URL = '${url}';
 const PORTAL_KEY = '${key}';
 const ROLES = ${JSON.stringify(roles)};      // roles of this opportunity (from the portal)
 const ROLE_PICKS = ${picks};                 // 1 = one role; more = ranked preferences
+const QUESTIONS = ${JSON.stringify(questionItems(d))};   // this opportunity's own questions
 const SPEC = ${JSON.stringify(spec, null, 1)};
 
 /** Builds the full application form for this opportunity and connects it. */
@@ -38,10 +39,12 @@ function createForm() {
   Logger.log('EDIT LINK    : ' + form.getEditUrl());
 }
 
-/** Connects the form this script belongs to (or the one made by createForm). Run again after the roles change. */
+/** Connects the form this script belongs to (or the one made by createForm). Run again after roles or questions change. */
 function setUp() {
   const form = getForm_();
   addStandardQuestions_(form);
+  const more = syncPortalQuestions_(form, QUESTIONS);
+  if (more.length) Logger.log('Added the opportunity\'s questions: ' + more.join(', '));
   connect_(form);
 }
 
@@ -50,7 +53,7 @@ function connect_(form) {
     .filter((t) => t.getHandlerFunction() === 'sendToPortal')
     .forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sendToPortal').forForm(form).onFormSubmit().create();
-  const res = postJson_(PORTAL_URL, { key: PORTAL_KEY, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl() });
+  const res = postJson_(PORTAL_URL, { key: PORTAL_KEY, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl(), items: formItems_(form) });
   Logger.log(res.getResponseCode() === 200 ? 'Connected. New responses will reach the portal automatically.' : 'Not connected: ' + res.getContentText());
 }
 
@@ -104,6 +107,8 @@ export default function FormIntake({ d, onStudent }) {
     try { const r = await post(`drives/${d.id}/form/create`); st.merge('drives', [r.drive]); toast(r.message); setWay(''); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
   };
   const fromForm = (st.appsByDrive.get(d.id) || []).filter((a) => a.source === 'form').length;
+  const outOfStep = !!(f.formId && f.syncedSig && f.syncedSig !== formSig(d));
+  const sync = async () => { setBusy(true); try { const r = await post(`drives/${d.id}/form/sync`); st.merge('drives', [r.drive]); toast(r.message); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); } };
   const hasForm = !!(f.formUrl || f.formTitle);
   const live = f.token && f.enabled !== false;
   const nQ = spec.items.filter((x) => x.type !== 'section').length;
@@ -118,7 +123,9 @@ export default function FormIntake({ d, onStudent }) {
           <div className="small muted mt4">{f.createdVia === 'account' ? (f.existingForm ? `An existing form, connected through ${f.createdBy}’s Google account · ${fmtDT(f.madeAt || f.createdAt)}` : `Created from the portal in ${f.createdBy}’s Google Drive · ${fmtDT(f.madeAt || f.createdAt)}`) : `Connected ${f.connectedAt ? fmtDT(f.connectedAt) : '—'} with the copy-paste script`}{f.questions ? ` · ${f.questions} questions` : ''}</div>
           {f.movedTo && <div className="note warn mt8 small">This form was moved to <b>{f.movedTo}</b> on {fmtDT(f.movedAt)}. New responses go there; candidates already added here stay.</div>}
           {f.backfillAt && !f.movedTo && Date.now() - Date.parse(f.backfillAt) < 30 * 60000 && <div className="note mt8 small">Bringing in the form’s {f.existing} earlier responses. They appear within a few minutes; refresh to see them.</div>}
-          {f.added?.length > 0 && !f.movedTo && <div className="xs muted mt4">Added to the form: {f.added.join(', ')}</div>}
+          {f.added?.length > 0 && !f.movedTo && <div className="xs muted mt4 trunc2" title={f.added.join(' · ')}>Added to the form: {f.added.join(' · ')}</div>}
+          {f.imported?.length > 0 && !f.movedTo && <div className="xs muted mt4 trunc2" title={f.imported.join(' · ')}>Added to this opportunity from the form: {f.imported.join(' · ')}</div>}
+          {outOfStep && !f.movedTo && f.enabled !== false && <div className="note warn mt8 small row wrap" style={{ gap: 10 }}><span className="grow">The roles or questions of this opportunity changed after the form was {f.createdVia === 'account' && !f.existingForm ? 'made' : 'connected'}. {f.createdVia === 'account' ? 'Update the form so students see the same questions.' : 'Copy the script again (⋯ → Show the script), paste it over the old one in the form and run setUp.'}</span>{f.createdVia === 'account' && W && <button className="btn sm primary" disabled={busy} onClick={sync}><Icon n="refresh" />{busy ? 'Updating…' : 'Update the form'}</button>}</div>}
           <div className="form-stats">
             <div><b>{fromForm}</b><span>candidates from the form</span></div>
             <div><b className={inbox.length ? 'warn-t' : ''}>{inbox.length}</b><span>waiting in the inbox</span></div>
@@ -140,6 +147,7 @@ export default function FormIntake({ d, onStudent }) {
         <Menu items={[
           { label: canAuto ? 'Create a new form' : 'Create a new form (connect Google first)', icon: 'plus', fn: canAuto ? create : () => setWay('auto') },
           { label: canAuto ? 'Connect a different form…' : 'Connect a different form (connect Google first)', icon: 'link', fn: canAuto ? () => setSwap(true) : () => setWay('auto') },
+          f.createdVia === 'account' && f.formId && { label: 'Update the form from this opportunity', icon: 'refresh', fn: sync },
           { label: 'Show the script', icon: 'copy', fn: () => setWay(way === 'script' ? '' : 'script') },
           { label: 'Make a new key', icon: 'key', fn: async () => { if (await confirm({ title: 'Make a new key?', body: f.createdVia === 'account' ? 'The new key is sent to your form automatically. Use this if the old key was shared by mistake.' : 'The form stops sending until you paste the new script into it and run setUp again. Use this if the old script was shared by mistake.', ok: 'Make new key' })) act('regenerate'); } },
         ]} />
@@ -226,7 +234,8 @@ function ConnectExisting({ d, onDone, compact }) {
       <input className="input" value={url} onChange={(e) => setUrl(e.target.value.trim())} placeholder="https://docs.google.com/forms/d/…/edit" />
     </Field>
     <label className="check small"><input type="checkbox" checked={back} onChange={(e) => setBack(e.target.checked)} />Bring in the responses it already has</label>
-    <label className="check small"><input type="checkbox" checked={addQ} onChange={(e) => setAddQ(e.target.checked)} />Add register number, name, mobile{(d.roles || []).length ? ' and role' : ''} questions if the form doesn’t have them</label>
+    <label className="check small"><input type="checkbox" checked={addQ} onChange={(e) => setAddQ(e.target.checked)} />Add what the portal needs if missing: register number, name, mobile{(d.roles || []).length ? ', the role question' : ''}{(d.questions || []).length ? ` and this opportunity’s ${d.questions.length} question${d.questions.length > 1 ? 's' : ''}` : ''}</label>
+    <p className="xs muted" style={{ margin: 0 }}>The form’s own extra questions are added to this opportunity, so students applying on the portal answer them too.</p>
     <div className="row" style={{ gap: 8 }}><button className={`btn ${compact ? '' : 'primary'}`} disabled={busy || !url} onClick={() => go(false)}><Icon n="link" />{busy ? 'Connecting…' : 'Connect form'}</button></div>
   </div>;
 }

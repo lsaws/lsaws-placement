@@ -7,6 +7,7 @@ import { getMail, callScript } from './mail.js';
 import { checkEligibility } from '../../shared/eligibility.js';
 import { hasRoles, matchRoles, ROLE_QUESTION } from '../../shared/roles.js';
 import { isPast } from '../../shared/time.js';
+import { importFormItems, formSig } from '../../shared/formspec.js';
 
 // Find the role answer: of the questions whose title mentions a role, the one whose answer matches the opportunity's roles best.
 export function formRoles(drive, answers) {
@@ -110,7 +111,13 @@ export async function formHook(env, request, driveId) {
   if (b.test) {
     const link = (u) => (/^https:\/\/docs\.google\.com\//.test(String(u || '')) || /^https:\/\/forms\.gle\//.test(String(u || '')) ? String(u).slice(0, 400) : '');
     await meta({ connectedAt: t, formTitle: String(b.formTitle || '').slice(0, 200), formUrl: link(b.formUrl), editUrl: link(b.editUrl), formId: String(b.formId || '').replace(/[^\w-]/g, '').slice(0, 120), existing: Math.max(0, Math.min(1e6, parseInt(b.existing, 10) || 0)) }).run();
-    await audit(env, 'google-form', 'form.connected', `${drive.companyName} ${drive.role}`);
+    // the form's own questions become questions of this opportunity (once), so portal applicants answer them too
+    const fresh = await get(env, 'drives', drive.id);
+    const add = Array.isArray(b.items) ? importFormItems(fresh, b.items) : [];
+    const nd = { ...fresh, questions: [...(fresh.questions || []), ...add] };
+    nd.form = { ...(fresh.form || {}), imported: add.length ? add.map((q) => q.label).slice(0, 30) : (fresh.form?.imported || []), syncedSig: formSig(nd), syncedAt: t };
+    await put(env, 'drives', nd);
+    await audit(env, 'google-form', 'form.connected', `${drive.companyName} ${drive.role}`, add.length ? `${add.length} questions added from the form` : '');
     return json({ ok: true, status: 'connected', opportunity: `${drive.companyName} — ${drive.role}` });
   }
 

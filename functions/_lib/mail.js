@@ -5,7 +5,7 @@ import { HttpError, json, now, readBody, audit } from './core.js';
 import { put, getSettings } from './domain.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { isPast, fmtDeadline, fmtDateIST } from '../../shared/time.js';
-import { buildFormSpec } from '../../shared/formspec.js';
+import { buildFormSpec, questionItems, formSig } from '../../shared/formspec.js';
 
 const token = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,7 +19,7 @@ export async function getMail(env, email) {
 async function setMail(env, email, m) {
   await env.DB.prepare('INSERT INTO kv(k,v,updated) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v,updated=excluded.updated').bind(kk(email), JSON.stringify(m), now()).run();
 }
-export const SCRIPT_VERSION = 3; // 2: create forms · 3: connect existing forms
+export const SCRIPT_VERSION = 4; // 2: create forms · 3: connect existing forms · 4: two-way questions, update form
 const publicMail = (m) => ({ key: m.key || '', url: m.url || '', connected: !!(m.url && m.connectedAt), connectedAt: m.connectedAt || '', sender: m.sender || '', lastSent: m.lastSent || null, quota: m.quota ?? null, version: m.version || 1, latest: SCRIPT_VERSION, forms: (m.version || 1) >= SCRIPT_VERSION });
 const OLD_SCRIPT = 'Your Google connection uses an older script. Update it once: Settings & data → My Google account → Copy script, paste it over the old one, Save, run authorize, then Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy, and click Check again.';
 
@@ -85,7 +85,8 @@ export async function createDriveForm(env, drive, me, origin) {
   const fresh = (await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(drive.id).first());
   const cur = fresh ? JSON.parse(fresh.data) : drive;
   const t = now();
-  const form = { ...(cur.form || {}), ...f, enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || spec.title).slice(0, 200), createdVia: 'account', existingForm: false, existing: 0, backfillAt: '', added: [], movedTo: '', createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt && cur.form?.formId === j.formId ? cur.form.connectedAt : t, questions: spec.items.filter((x) => x.type !== 'section').length };
+  delete f.syncedSig; delete f.imported;
+  const form = { ...(cur.form || {}), ...f, syncedSig: formSig(cur), enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || spec.title).slice(0, 200), createdVia: 'account', existingForm: false, existing: 0, backfillAt: '', added: [], movedTo: '', createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt && cur.form?.formId === j.formId ? cur.form.connectedAt : t, questions: spec.items.filter((x) => x.type !== 'section').length };
   const d = { ...cur, id: drive.id, form, updated: t };
   await put(env, 'drives', d);
   m.version = Math.max(+j.version || 2, m.version || 1); await setMail(env, me.email, m);
@@ -205,11 +206,12 @@ export async function connectDriveForm(env, request, drive, me, origin) {
   await put(env, 'drives', { ...drive, form: f });
   const roles = (drive.roles || []).map((r) => r.name).filter(Boolean);
   const picks = drive.roleMode === 'multi' && roles.length > 1 ? Math.min(+drive.maxRoles || roles.length, roles.length) : 1;
-  const j = await callScript(m, { action: 'connectForm', formId, hookUrl: `${origin}/api/hooks/form/${drive.id}`, hookKey: f.token, addQuestions: b.addQuestions !== false, backfill: b.backfill !== false, roles, rolePicks: picks });
+  const j = await callScript(m, { action: 'connectForm', formId, hookUrl: `${origin}/api/hooks/form/${drive.id}`, hookKey: f.token, addQuestions: b.addQuestions !== false, backfill: b.backfill !== false, roles, rolePicks: picks, questions: b.addQuestions !== false ? questionItems(drive) : [] });
   const fresh = await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(drive.id).first();
   const cur = fresh ? JSON.parse(fresh.data) : drive;
   const t = now();
-  const form = { ...(cur.form || {}), ...f, enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId || formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || '').slice(0, 200), createdVia: 'account', existingForm: true, createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt || t, existing: +j.responses || 0, backfillAt: b.backfill !== false && +j.responses ? t : '', added: Array.isArray(j.added) ? j.added.slice(0, 10) : [], questions: +j.questions || 0, movedTo: '' };
+  delete f.syncedSig; delete f.imported;
+  const form = { ...(cur.form || {}), ...f, syncedSig: formSig(cur), enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId || formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || '').slice(0, 200), createdVia: 'account', existingForm: true, createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt || t, existing: +j.responses || 0, backfillAt: b.backfill !== false && +j.responses ? t : '', added: Array.isArray(j.added) ? j.added.slice(0, 10) : [], questions: +j.questions || 0, movedTo: '' };
   await put(env, 'drives', { ...cur, id: drive.id, form, updated: t });
   for (const o of others) {
     const od = await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(o.id).first();
@@ -219,5 +221,29 @@ export async function connectDriveForm(env, request, drive, me, origin) {
     await put(env, 'drives', { ...x, id: o.id, updated: t });
   }
   await audit(env, me.email, 'form.connect', `${drive.companyName} ${drive.role}`, `${form.formTitle}${form.existing ? ` · ${form.existing} earlier responses` : ''}${others.length ? ' (moved)' : ''}`);
-  return json({ drive: { ...cur, id: drive.id, form }, moved: others.map((o) => o.id), message: `Connected “${form.formTitle}”.${form.backfillAt ? ` Its ${form.existing} earlier responses are on their way and appear within a few minutes.` : ''}` });
+  const imp = (cur.form?.imported || []).length;
+  return json({ drive: { ...cur, id: drive.id, form }, moved: others.map((o) => o.id), message: `Connected “${form.formTitle}”.${imp ? ` ${imp} of its questions were added to this opportunity.` : ''}${form.backfillAt ? ` Its ${form.existing} earlier responses are on their way and appear within a few minutes.` : ''}` });
+}
+
+// POST /api/drives/:id/form/sync — after roles or questions change, update the connected form (adds what is missing,
+// refreshes the role choices) and bring any new form questions into the opportunity.
+export async function syncDriveForm(env, drive, me, origin) {
+  const f = drive.form || {};
+  if (!f.formId || f.createdVia !== 'account') throw new HttpError(400, 'This form was connected with the script: copy the script again from this tab, paste it over the old one and run setUp.');
+  const m = await getMail(env, me.email);
+  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Connect your Google account first: Settings & data → My Google account.');
+  const ping = await callScript(m, { action: 'ping' });
+  if ((+ping.version || 1) < SCRIPT_VERSION) { m.version = +ping.version || 1; await setMail(env, me.email, m); throw new HttpError(400, OLD_SCRIPT); }
+  const roles = (drive.roles || []).map((r) => r.name).filter(Boolean);
+  const picks = drive.roleMode === 'multi' && roles.length > 1 ? Math.min(+drive.maxRoles || roles.length, roles.length) : 1;
+  const j = await callScript(m, { action: 'syncForm', formId: f.formId, hookUrl: `${origin}/api/hooks/form/${drive.id}`, hookKey: f.token, roles, rolePicks: picks, questions: questionItems(drive) });
+  const fresh = await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(drive.id).first();
+  const cur = fresh ? JSON.parse(fresh.data) : drive;
+  const t = now();
+  const form = { ...(cur.form || {}), syncedSig: formSig(cur), syncedAt: t, added: Array.isArray(j.added) ? j.added.slice(0, 20) : [] };
+  await put(env, 'drives', { ...cur, id: drive.id, form, updated: t });
+  await audit(env, me.email, 'form.sync', `${drive.companyName} ${drive.role}`, `${(j.added || []).length} added to the form`);
+  const imp = (cur.questions || []).length - (drive.questions || []).length;
+  const ad = j.added || [];
+  return json({ drive: { ...cur, id: drive.id, form }, message: `Form updated: ${ad.length ? `${ad.length} question${ad.length > 1 ? 's' : ''} added to the form` : 'it already had every question'}${imp > 0 ? `; ${imp} new form question${imp > 1 ? 's' : ''} added to this opportunity` : ''}.` });
 }

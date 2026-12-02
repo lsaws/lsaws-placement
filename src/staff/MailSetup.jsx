@@ -8,16 +8,17 @@ import { FORM_BUILDER_GS } from '../../shared/formspec.js';
 // and Google Forms for opportunities are created in their Drive and connected to the portal.
 export function mailScript(key) {
   return `/**
- * Placement portal ↔ THIS Google account (version 3)
+ * Placement portal ↔ THIS Google account (version 4)
  *  • sends opportunity emails from this account
  *  • creates each opportunity's Google Form in this account's Drive and connects it to the portal
  *  • connects a Google Form this account already uses, and sends its earlier responses
+ *  • keeps each form's questions in step with its opportunity (both ways)
  * Set-up: Save, choose "authorize" above and press Run, then Deploy → New deployment → Web app.
  * Updating from an older version: paste over the old code, Save, run authorize, then
  * Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy (the link stays the same).
  */
 const PORTAL_KEY = '${key}';
-const SCRIPT_VERSION = 3;
+const SCRIPT_VERSION = 4;
 
 function doPost(e) {
   try {
@@ -27,6 +28,13 @@ function doPost(e) {
     if (b.action === 'ping') return out_({ ok: true, version: SCRIPT_VERSION, sender: me, remaining: MailApp.getRemainingDailyQuota() });
     if (b.action === 'createForm') return out_(createForm_(b, me));
     if (b.action === 'connectForm') return out_(connectForm_(b, me));
+    if (b.action === 'syncForm') {
+      let form;
+      try { form = FormApp.openById(b.formId); } catch (err) { return out_({ ok: false, error: 'This Google account (' + me + ') cannot open the form. Ask its owner to add ' + me + ' as an editor.' }); }
+      const added = addPortalQuestions_(form, b.roles || [], b.rolePicks || 1).concat(syncPortalQuestions_(form, b.questions || []));
+      postJson_(b.hookUrl, { key: b.hookKey, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl(), items: formItems_(form) });
+      return out_({ ok: true, version: SCRIPT_VERSION, added: added });
+    }
     if (b.action === 'rekey') {
       const c = JSON.parse(PropertiesService.getScriptProperties().getProperty('form:' + b.formId) || 'null');
       if (!c) return out_({ ok: false, error: 'That form was not made from this account.' });
@@ -74,7 +82,7 @@ function connectForm_(b, me) {
   try { form = FormApp.openById(b.formId); } catch (err) {
     return { ok: false, error: 'This Google account (' + me + ') cannot open that form. Open the link while signed in as ' + me + ', or ask the form owner to add ' + me + ' as an editor (⋮ → Add collaborators).' };
   }
-  const added = b.addQuestions ? addPortalQuestions_(form, b.roles || [], b.rolePicks || 1) : [];
+  const added = b.addQuestions ? addPortalQuestions_(form, b.roles || [], b.rolePicks || 1).concat(syncPortalQuestions_(form, b.questions || [])) : [];
   const props = PropertiesService.getScriptProperties();
   props.setProperty('form:' + form.getId(), JSON.stringify({ url: b.hookUrl, key: b.hookKey }));
   pruneTriggers_();
@@ -87,7 +95,7 @@ function connectForm_(b, me) {
     props.setProperty('backfill:' + form.getId(), '0');
     ScriptApp.newTrigger('runBackfill').timeBased().after(5 * 1000).create();
   }
-  const res = postJson_(b.hookUrl, { key: b.hookKey, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl(), existing: n });
+  const res = postJson_(b.hookUrl, { key: b.hookKey, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl(), existing: n, items: formItems_(form) });
   return { ok: true, version: SCRIPT_VERSION, sender: me, formId: form.getId(), url: form.getPublishedUrl(), editUrl: form.getEditUrl(), title: form.getTitle(), responses: n, questions: form.getItems().length, added: added, connected: res.getResponseCode() === 200 };
 }
 

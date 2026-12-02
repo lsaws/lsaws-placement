@@ -136,9 +136,9 @@ export default function DriveEditor({ drive, onClose, onSaved, startWithJD }) {
     </div>}
 
     {tab === 'questions' && <div>
-      <p className="muted" style={{ marginTop: 0 }}>Extra questions this company wants answered. The student’s profile (marks, specialisation, resume…) is attached automatically — don’t ask for it again.</p>
+      <p className="muted" style={{ marginTop: 0 }}>Extra questions this company wants answered. The student’s profile (marks, specialisation, resume…) is attached automatically — don’t ask for it again. Students answer these on the portal and in the opportunity’s Google Form{d.form?.formId ? ' (after saving, the Google Form tab offers to update the form)' : ''}.</p>
       {d.questions.map((q, i) => <div key={q.id || i} className="card pad mb8"><div className="row wrap" style={{ alignItems: 'flex-end' }}>
-        <Field label={`Question ${i + 1}`} style={{ flex: '2 1 280px' }}><input className="input" value={q.label} onChange={(e) => setQ(i, 'label', e.target.value)} /></Field>
+        <Field label={<>Question {i + 1}{q.fromForm && <span className="xs muted" style={{ fontWeight: 400 }}> · from the Google Form</span>}</>} style={{ flex: '2 1 280px' }}><input className="input" value={q.label} onChange={(e) => setQ(i, 'label', e.target.value)} /></Field>
         <Field label="Answer type" style={{ flex: '1 1 150px' }}><select className="select" value={q.type} onChange={(e) => setQ(i, 'type', e.target.value)}>{QTYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></Field>
         {q.type === 'select' && <Field label="Choices (comma separated)" style={{ flex: '2 1 220px' }}><input className="input" value={q.options || ''} onChange={(e) => setQ(i, 'options', e.target.value)} /></Field>}
         <label className="check" style={{ height: 36 }}><input type="checkbox" checked={!!q.required} onChange={(e) => setQ(i, 'required', e.target.checked)} />Required</label>
@@ -185,6 +185,6 @@ function RolesEditor({ d, setD, used }) {
       </tr>)}</tbody></table></div>}
     <div><button type="button" className="btn" onClick={add}><Icon n="plus" />Add a role</button></div>
     {roles.length === 1 && <p className="note warn" style={{ margin: 0 }}>With only one role, students have nothing to choose. Add another, or remove it and use the opportunity’s own role name.</p>}
-    {roles.length > 0 && <p className="xs muted" style={{ margin: 0 }}>Connected a Google Form already? After changing roles, copy the script again from the Google Form tab and run setUp once more so the form’s role question matches.</p>}
+    {roles.length > 0 && <p className="xs muted" style={{ margin: 0 }}>Connected a Google Form already? After saving, the Google Form tab offers to update the form so its role question matches.</p>}
   </div>;
 }

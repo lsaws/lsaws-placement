@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.0
+- **Google Form questions both ways**: connecting an existing form adds the opportunity's questions (and role, register number, name, mobile) to it if missing; the form's own extra questions are added to the opportunity (marked "from the Google Form"), so portal applicants answer them too. Similar wording is recognised (`sameQuestion`).
+- **Update the form**: after roles or questions change, the Google Form tab shows the form is out of step (`formSig`) and offers *Update the form* for forms created or connected through the account script, now version 4 (`syncForm`). Script-connected forms: paste the script again and run setUp (the script now carries the opportunity's questions).
+- **Company export**: answer columns chosen one by one in three groups (opportunity questions with portal and form answers merged, other form questions, details typed in the form).
+
 ## 1.4.0
 - **Fill an opportunity from the JD**: *Opportunities → From a JD*, or *Fill from JD* in the editor. Paste the company's email and/or drop PDF, Word (.docx) or text files (several at once). The built-in reader (`shared/jdparse.js`, no network) finds company, role, type, location, work mode, CTC, pay text, stipend, bond, apply-by date and time, drive date and mode, openings, HR contact, selection process, the description sections, skills and eligibility (programmes, specialisations, batch, X/XII/UG/PG %, backlogs, gender); several JDs become roles, with pay matched from a salary email. The college's own forward/signature is ignored. A review screen with tick boxes; nothing typed is replaced unless ticked.
 - **Optional AI reading** through Cloudflare Workers AI (binding `AI`, Llama 3.3 70B, JSON schema output), merged with the built-in reader; falls back quietly when the binding is missing or the free daily allowance is used up.
