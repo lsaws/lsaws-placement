@@ -50,7 +50,7 @@ export default function Schedule() {
       <div className="col" style={{ gap: 8 }}>{evs.map((e, i) => <div key={i} className="row" style={{ cursor: 'pointer', gap: 12 }} onClick={() => nav(`/staff/opportunities/${e.d.id}`)}>
         <CompanyLogo company={st.companyOf(e.d)} name={e.d.companyName} size={32} />
         <div className="grow"><b>{e.d.companyName}</b> <span className="muted small">{e.d.role}</span><div className="xs muted">{[e.time && e.time !== e.date ? e.time : '', e.venue].filter(Boolean).join(' · ')}{e.n ? ` · ${e.n} candidates` : ''}</div></div>
-        <Chip tone={e.tone}>{e.kind}</Chip><Chip tone={DS_TONE[e.d.status]}>{e.d.status}</Chip>
+        <Chip tone={e.tone}>{e.kind}</Chip>{!(e.kind === 'Applications close' && e.d.status === 'Applications closed') && <Chip tone={DS_TONE[e.d.status]}>{e.d.status}</Chip>}
       </div>)}</div>
     </div>; }) : <Empty title={f === 'upcoming' ? 'Nothing scheduled ahead' : 'Nothing here'}>Add an apply-by date or a drive date to an opportunity, or round dates on its Details tab.</Empty>}</div>
   </>;

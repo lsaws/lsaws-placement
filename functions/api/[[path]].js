@@ -16,7 +16,8 @@ import { cleanStructure } from '../../shared/structure.js';
 import { formHook, driveForm, intakeRoute } from '../_lib/intake.js';
 import { hasRoles, roleMode, maxRoles, validRoles, roleName, roleById } from '../../shared/roles.js';
 import { cleanUrl, cleanResumes } from '../../shared/resumes.js';
-import { mailRoute, notifyDrive, notifyRest } from '../_lib/mail.js';
+import { mailRoute, notifyDrive, notifyRest, createDriveForm, connectDriveForm } from '../_lib/mail.js';
+import { aiStatus, aiReadJD } from '../_lib/ai.js';
 import { isPast } from '../../shared/time.js';
 
 const STAFF = ['admin', 'officer', 'viewer'];
@@ -376,6 +377,8 @@ async function driveRoutes(env, request, seg, me, settings) {
   const drive = await get(env, 'drives', id);
   if (!drive) throw new HttpError(404, 'Opportunity not found');
 
+  if (seg[2] === 'form' && seg[3] === 'connect' && m === 'POST') { needWriter(me); return connectDriveForm(env, request, drive, me, new URL(request.url).origin); }
+  if (seg[2] === 'form' && seg[3] === 'create' && m === 'POST') { needWriter(me); return createDriveForm(env, drive, me, new URL(request.url).origin); }
   if (seg[2] === 'form' && m === 'POST') return driveForm(env, request, drive, me);
   if (seg[2] === 'notify' && m === 'POST') return notifyDrive(env, request, drive, me, new URL(request.url).origin);
   if (seg[2] === 'notify-rest' && m === 'POST') return notifyRest(env, drive, me, new URL(request.url).origin);
@@ -662,6 +665,8 @@ async function staff(env, request, seg, me) {
     return rawJson({ request: rec }, { students: b.unlock ? await rawByIds(env, 'students', [r.student_id]) : null });
   }
   if (top === 'mail') return mailRoute(env, request, me);
+  if (top === 'ai' && seg[1] === 'status' && m === 'GET') return aiStatus(env);
+  if (top === 'ai' && seg[1] === 'jd' && m === 'POST') { needWriter(me); return aiReadJD(env, request); }
   if (top === 'intake' && m === 'PATCH') { needWriter(me); return intakeRoute(env, request, seg[1], me); }
   if (top === 'team') return teamRoutes(env, request, seg, me);
   if (top === 'settings' && m === 'PUT') {

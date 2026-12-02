@@ -1,105 +1,85 @@
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { useStore } from './StaffApp.jsx';
-import { Icon, Chip, Empty, Field, SearchBox, useToast, confirm } from '../ui.jsx';
-import { post, patch } from '../lib/api.js';
+import { Link } from 'react-router-dom';
+import { Icon, Chip, Empty, Field, SearchBox, Menu, Modal, useToast, confirm } from '../ui.jsx';
+import { get, post, patch } from '../lib/api.js';
 import { fmtDT, copy } from '../lib/format.js';
 import { fullName } from '../../shared/fields.js';
+import { buildFormSpec, FORM_BUILDER_GS } from '../../shared/formspec.js';
 
-// The Apps Script the placement team pastes into the Google Form (Extensions / ⋮ → Apps Script).
-export function formScript(d, url, key) {
+// The Apps Script for one opportunity. createForm builds the full default form and connects it in one run;
+// setUp connects a form the team already has (run from inside that form).
+export function formScript(d, url, key, spec) {
   const label = `${d.companyName || ''} — ${d.role || d.title || ''}`.replace(/[*/\\]/g, ' ');
   const roles = (d.roles || []).map((r) => r.name);
   const multi = d.roleMode === 'multi' && roles.length > 1;
   const picks = multi ? Math.min(+d.maxRoles || roles.length, roles.length) : 1;
   return `/**
  * ${label}
- * Sends every response of this Google Form to the placement portal, which adds the
- * student as a candidate on this opportunity. Set-up: choose "setUp" above and press Run.
- * setUp also adds the standard questions if the form doesn't have them yet.
+ * Connects a Google Form to this opportunity on the placement portal: every response is added as a candidate.
+ *
+ * NEW FORM (recommended): open script.google.com → New project, paste this, Save, choose "createForm" and press Run.
+ *   It builds the complete application form for this opportunity and connects it. The log shows the student link.
+ * EXISTING FORM: open that form → ⋮ → Apps Script, paste this, Save, choose "setUp" and press Run.
+ *   It adds the questions the portal needs (if missing) and connects the form.
  */
 const PORTAL_URL = '${url}';
 const PORTAL_KEY = '${key}';
 const ROLES = ${JSON.stringify(roles)};      // roles of this opportunity (from the portal)
 const ROLE_PICKS = ${picks};                 // 1 = one role; more = ranked preferences
+const SPEC = ${JSON.stringify(spec, null, 1)};
 
-/** Run once (and again whenever the roles change in the portal). */
+/** Builds the full application form for this opportunity and connects it. */
+function createForm() {
+  const form = buildForm_(SPEC);
+  PropertiesService.getScriptProperties().setProperty('FORM_ID', form.getId());
+  connect_(form);
+  Logger.log('STUDENT LINK : ' + form.getPublishedUrl());
+  Logger.log('EDIT LINK    : ' + form.getEditUrl());
+}
+
+/** Connects the form this script belongs to (or the one made by createForm). Run again after the roles change. */
 function setUp() {
-  const form = FormApp.getActiveForm();
+  const form = getForm_();
   addStandardQuestions_(form);
+  connect_(form);
+}
+
+function connect_(form) {
   ScriptApp.getProjectTriggers()
     .filter((t) => t.getHandlerFunction() === 'sendToPortal')
     .forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('sendToPortal').forForm(form).onFormSubmit().create();
-  const res = post_({ key: PORTAL_KEY, test: true, formTitle: form.getTitle(), formUrl: form.getPublishedUrl() });
+  const res = postJson_(PORTAL_URL, { key: PORTAL_KEY, test: true, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(), editUrl: form.getEditUrl() });
   Logger.log(res.getResponseCode() === 200 ? 'Connected. New responses will reach the portal automatically.' : 'Not connected: ' + res.getContentText());
+}
+
+function getForm_() {
+  try { const f = FormApp.getActiveForm(); if (f) return f; } catch (err) { /* standalone project */ }
+  const id = PropertiesService.getScriptProperties().getProperty('FORM_ID');
+  if (!id) throw new Error('Run createForm first, or paste this script into the form itself (⋮ → Apps Script).');
+  return FormApp.openById(id);
 }
 
 /** Runs by itself on every submission. */
 function sendToPortal(e) {
-  send_(e.response, FormApp.getActiveForm());
+  postRetry_(PORTAL_URL, payload_(PORTAL_KEY, getForm_(), e.response));
 }
 
-/** Optional: sends responses that arrived before setUp (the portal skips duplicates). */
+/** Optional: sends responses that arrived before the connection (the portal skips duplicates). */
 function sendExistingResponses() {
-  const form = FormApp.getActiveForm();
+  const form = getForm_();
   const all = form.getResponses();
-  all.forEach((r) => send_(r, form));
+  all.forEach((r) => postRetry_(PORTAL_URL, payload_(PORTAL_KEY, form, r)));
   Logger.log('Sent ' + all.length + ' responses.');
 }
 
-/** Adds the questions the portal needs, at the top of the form, unless they exist already. */
+/** For an existing form: adds the questions the portal needs, at the top, unless they exist already. */
 function addStandardQuestions_(form) {
-  try { form.setEmailCollectionType(FormApp.EmailCollectionType.VERIFIED); } catch (err) { form.setCollectEmail(true); }
-  const items = form.getItems();
-  const has = (re) => items.filter((i) => re.test(i.getTitle()));
-  let pos = 0;
-  const text = (title, help, re) => {
-    if (has(re).length) return;
-    const it = form.addTextItem().setTitle(title).setHelpText(help).setRequired(true);
-    form.moveItem(it.getIndex(), pos++);
-  };
-  text('University register number', 'Exactly as on your college ID card', /register|reg\\.? ?no|usn|enrol/i);
-  text('Full name', 'As in college records', /^(full )?name|student name|name of the student/i);
-  text('Mobile number', '10-digit number', /mobile|phone|contact number|whatsapp/i);
-  if (!has(/resume|\\bcv\\b/i).length) { const cv = form.addTextItem().setTitle('Resume link for this application').setHelpText('Optional. Google Drive link set to “Anyone with the link”. Leave empty to use the resume on your portal profile.'); form.moveItem(cv.getIndex(), pos++); }
-  if (!ROLES.length) return;
-  const old = has(/\\b(role|roles|position|preference)\\b/i)[0];
-  if (ROLE_PICKS <= 1) {
-    const it = old && old.getType() === FormApp.ItemType.MULTIPLE_CHOICE ? old.asMultipleChoiceItem() : form.addMultipleChoiceItem().setTitle('Role applying for');
-    it.setChoiceValues(ROLES).setRequired(true).setHelpText('Choose one role');
-    if (!old) form.moveItem(it.getIndex(), pos++);
-  } else {
-    const rows = []; for (let i = 1; i <= ROLE_PICKS; i++) rows.push(['1st', '2nd', '3rd'][i - 1] ? ['1st', '2nd', '3rd'][i - 1] + ' choice' : i + 'th choice');
-    const it = old && old.getType() === FormApp.ItemType.GRID ? old.asGridItem() : form.addGridItem().setTitle('Role preference');
-    it.setRows(rows).setColumns(ROLES).setHelpText('Pick your first choice in the first row. Leave lower rows empty if you want fewer roles.');
-    try { it.setValidation(FormApp.createGridValidation().requireLimitOneResponsePerColumn().build()); } catch (err) { /* older forms */ }
-    if (!old) form.moveItem(it.getIndex(), pos++);
-  }
+  const added = addPortalQuestions_(form, ROLES, ROLE_PICKS);
+  if (added.length) Logger.log('Added: ' + added.join(', '));
 }
-
-function send_(response, form) {
-  const answers = response.getItemResponses().map((ir) => {
-    const item = ir.getItem();
-    let v = ir.getResponse();
-    if (item.getType() === FormApp.ItemType.FILE_UPLOAD) v = [].concat(v).map((id) => 'https://drive.google.com/open?id=' + id);
-    if (Array.isArray(v)) v = v.map((x) => (Array.isArray(x) ? x.join(' ') : x)).join(', ');
-    return { q: item.getTitle(), a: String(v) };
-  });
-  const payload = {
-    key: PORTAL_KEY, formId: form.getId(), formTitle: form.getTitle(), formUrl: form.getPublishedUrl(),
-    responseId: response.getId(), timestamp: response.getTimestamp().toISOString(),
-    respondentEmail: response.getRespondentEmail() || '', answers: answers,
-  };
-  for (let i = 0; i < 3; i++) {
-    try { const res = post_(payload); if (res.getResponseCode() < 500) return; } catch (err) { /* retry */ }
-    Utilities.sleep(2000 * (i + 1));
-  }
-}
-
-function post_(payload) {
-  return UrlFetchApp.fetch(PORTAL_URL, { method: 'post', contentType: 'application/json', payload: JSON.stringify(payload), muteHttpExceptions: true });
-}
-`;
+${FORM_BUILDER_GS}`;
 }
 
 export default function FormIntake({ d, onStudent }) {
@@ -107,64 +87,154 @@ export default function FormIntake({ d, onStudent }) {
   const f = d.form || {};
   const W = st.canWrite;
   const [showKey, setShowKey] = useState(false);
+  const [mail, setMail] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [way, setWay] = useState('');
+  const [swap, setSwap] = useState(false);
+  useEffect(() => { if (W) get('mail').then(setMail).catch(() => setMail({})); }, [W]);
   const inbox = (st.intake || []).filter((x) => x.driveId === d.id).sort((a, b) => String(b.receivedAt).localeCompare(String(a.receivedAt)));
   const url = `${location.origin}/api/hooks/form/${d.id}`;
+  const spec = useMemo(() => buildFormSpec(d, st.settings), [d, st.settings]);
   const act = async (action, extra = {}) => {
-    try { const r = await post(`drives/${d.id}/form`, { action, ...extra }); st.merge('drives', [r.drive]); toast({ enable: 'Google Form connection switched on', disable: 'Google Form connection switched off', regenerate: 'New key made — paste the new script into the form', settings: 'Saved' }[action] || 'Saved'); } catch (e) { toast(e.message, { bad: true }); }
+    try { const r = await post(`drives/${d.id}/form`, { action, ...extra }); st.merge('drives', [r.drive]); toast({ enable: 'Ready: copy the script below', disable: 'Form connection switched off: new responses are refused', regenerate: f.createdVia === 'account' ? 'New key made and sent to your form' : 'New key made — paste the new script into the form', settings: 'Saved' }[action] || 'Saved'); } catch (e) { toast(e.message, { bad: true }); }
+  };
+  const create = async () => {
+    if (f.formId && !(await confirm({ title: 'Create a new form?', body: `“${f.formTitle || 'The current form'}” stops sending responses to this opportunity. Candidates already added stay.`, ok: 'Create new form' }))) return;
+    setBusy(true);
+    try { const r = await post(`drives/${d.id}/form/create`); st.merge('drives', [r.drive]); toast(r.message); setWay(''); } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
   };
   const fromForm = (st.appsByDrive.get(d.id) || []).filter((a) => a.source === 'form').length;
+  const hasForm = !!(f.formUrl || f.formTitle);
+  const live = f.token && f.enabled !== false;
+  const nQ = spec.items.filter((x) => x.type !== 'section').length;
+  const canAuto = mail?.connected && mail?.forms;
 
   return <div className="col" style={{ gap: 16 }}>
-    <div className="card pad">
-      <div className="row wrap" style={{ alignItems: 'flex-start' }}>
+    {hasForm ? <div className="card pad form-card">
+      <div className="row wrap" style={{ alignItems: 'flex-start', gap: 14 }}>
+        <span className="form-ico"><Icon n="form" size={22} /></span>
         <div className="grow" style={{ minWidth: 240 }}>
-          <h3 style={{ marginBottom: 4 }}>Apply through a Google Form</h3>
-          <p className="small muted" style={{ margin: 0, maxWidth: '75ch' }}>Connect this opportunity’s Google Form once. Every submission then arrives here by itself: students are matched by register number, email or mobile and added as candidates, with their answers. Responses that don’t match a student wait in the inbox below.</p>
+          <div className="row wrap" style={{ gap: 8 }}><h3 style={{ margin: 0 }}>{f.formTitle || 'Google Form'}</h3>{f.enabled === false ? <Chip tone="bad">Switched off</Chip> : f.connectedAt ? <Chip tone="ok">Connected</Chip> : <Chip tone="warn">Waiting for set-up</Chip>}</div>
+          <div className="small muted mt4">{f.createdVia === 'account' ? (f.existingForm ? `An existing form, connected through ${f.createdBy}’s Google account · ${fmtDT(f.madeAt || f.createdAt)}` : `Created from the portal in ${f.createdBy}’s Google Drive · ${fmtDT(f.madeAt || f.createdAt)}`) : `Connected ${f.connectedAt ? fmtDT(f.connectedAt) : '—'} with the copy-paste script`}{f.questions ? ` · ${f.questions} questions` : ''}</div>
+          {f.movedTo && <div className="note warn mt8 small">This form was moved to <b>{f.movedTo}</b> on {fmtDT(f.movedAt)}. New responses go there; candidates already added here stay.</div>}
+          {f.backfillAt && !f.movedTo && Date.now() - Date.parse(f.backfillAt) < 30 * 60000 && <div className="note mt8 small">Bringing in the form’s {f.existing} earlier responses. They appear within a few minutes; refresh to see them.</div>}
+          {f.added?.length > 0 && !f.movedTo && <div className="xs muted mt4">Added to the form: {f.added.join(', ')}</div>}
+          <div className="form-stats">
+            <div><b>{fromForm}</b><span>candidates from the form</span></div>
+            <div><b className={inbox.length ? 'warn-t' : ''}>{inbox.length}</b><span>waiting in the inbox</span></div>
+            <div><b>{f.lastAt ? fmtDT(f.lastAt) : '—'}</b><span>last response</span></div>
+          </div>
         </div>
-        {!f.token ? (W && <button className="btn primary" onClick={() => act('enable')}><Icon n="link" />Set up a Google Form</button>)
-          : <div className="col" style={{ alignItems: 'flex-start', gap: 6 }}>
-            {f.enabled === false ? <Chip tone="bad">Switched off</Chip> : f.connectedAt ? <Chip tone="ok">Connected</Chip> : <Chip tone="warn">Waiting for set-up</Chip>}
-            <span className="xs muted">{fromForm} candidates via the form{f.lastAt ? ` · last response ${fmtDT(f.lastAt)}` : ''}</span>
-          </div>}
+        <div className="col" style={{ gap: 6, alignItems: 'stretch', minWidth: 190 }}>
+          {f.formUrl && <a className="btn primary" href={f.formUrl} target="_blank" rel="noreferrer"><Icon n="external" />Open student form</a>}
+          {f.editUrl && W && <a className="btn" href={f.editUrl} target="_blank" rel="noreferrer"><Icon n="edit" />Edit in Google Forms</a>}
+          {f.formUrl && <button className="btn ghost" onClick={() => { copy(f.formUrl); toast('Student link copied'); }}><Icon n="copy" />Copy student link</button>}
+        </div>
       </div>
-      {f.token && <div className="row wrap mt" style={{ gap: 14 }}>
-        {f.formTitle && <span className="small">Form: <b>{f.formTitle}</b>{f.formUrl && <> · <a href={f.formUrl} target="_blank" rel="noreferrer">open form</a></>}</span>}
-        <span className="grow" />
-        {W && <><Field label="Students who don’t meet the eligibility rules" style={{ minWidth: 300 }}>
-          <select className="select" value={f.ineligible || 'accept'} onChange={(e) => act('settings', { ineligible: e.target.value })}><option value="accept">Add as candidates, flagged “Not eligible”</option><option value="inbox">Hold in the inbox for review</option></select>
+      {W && <div className="row wrap mt form-settings">
+        <Field label="Responses from students who don’t meet the eligibility rules" style={{ minWidth: 300, flex: '1 1 300px', margin: 0 }}>
+          <select className="select" value={f.ineligible || 'accept'} onChange={(e) => act('settings', { ineligible: e.target.value })}><option value="accept">Add as candidates, marked “Not eligible”</option><option value="inbox">Hold in the inbox for review</option></select>
         </Field>
-          {f.enabled === false ? <button className="btn" onClick={() => act('enable')}>Switch on</button> : <button className="btn" onClick={() => act('disable')}>Switch off</button>}
-          <button className="btn ghost" onClick={async () => { if (await confirm({ title: 'Make a new key?', body: 'The form stops sending until you paste the new script into it and run setUp again. Use this if the old script was shared by mistake.', ok: 'Make new key' })) act('regenerate'); }}>New key</button></>}
+        <span className="grow" />
+        {f.enabled === false ? <button className="btn" onClick={() => act('enable')}>Switch on</button> : <button className="btn" onClick={async () => { if (await confirm({ title: 'Switch off this form’s connection?', body: 'The form stays open in Google, but new responses are refused by the portal until you switch it on again. To stop students, close the form in Google Forms too.', ok: 'Switch off' })) act('disable'); }}>Switch off</button>}
+        <Menu items={[
+          { label: canAuto ? 'Create a new form' : 'Create a new form (connect Google first)', icon: 'plus', fn: canAuto ? create : () => setWay('auto') },
+          { label: canAuto ? 'Connect a different form…' : 'Connect a different form (connect Google first)', icon: 'link', fn: canAuto ? () => setSwap(true) : () => setWay('auto') },
+          { label: 'Show the script', icon: 'copy', fn: () => setWay(way === 'script' ? '' : 'script') },
+          { label: 'Make a new key', icon: 'key', fn: async () => { if (await confirm({ title: 'Make a new key?', body: f.createdVia === 'account' ? 'The new key is sent to your form automatically. Use this if the old key was shared by mistake.' : 'The form stops sending until you paste the new script into it and run setUp again. Use this if the old script was shared by mistake.', ok: 'Make new key' })) act('regenerate'); } },
+        ]} />
       </div>}
     </div>
+    : <div className="card pad">
+      <h3 style={{ marginBottom: 4 }}>Google Form for this opportunity</h3>
+      <p className="small muted" style={{ margin: 0, maxWidth: '78ch' }}>Students fill one form; each response arrives here by itself. Students are matched by register number, email or mobile and added as candidates with their answers. Empty fields on their profile are filled from the form; nothing the college entered is overwritten. Responses that don’t match a student wait in the inbox.</p>
+      {W && <div className="way-grid mt">
+        <div className={`way ${way !== 'script' ? 'on' : ''}`}>
+          <div className="row" style={{ gap: 8 }}><b>Create it for me</b><Chip tone="ok">Recommended</Chip></div>
+          <p className="small muted">The portal builds the complete form ({nQ} questions, in {spec.items.filter((x) => x.type === 'section').length} sections) in your Google Drive and connects it. Nothing to copy or paste.</p>
+          {canAuto ? <button className="btn primary" disabled={busy} onClick={create}><Icon n="form" />{busy ? 'Creating the form…' : 'Create Google Form'}</button>
+            : mail === null ? <span className="small muted">Checking your Google connection…</span>
+            : <div className="note warn small" style={{ margin: 0 }}>{mail?.connected ? <>Your Google connection runs an older script. <Link to="/staff/settings?tab=mail">Update it</Link> (2 minutes) to create forms from here.</> : <>First <Link to="/staff/settings?tab=mail">connect your Google account</Link> (once, about 3 minutes). The same connection sends opportunity emails.</>}</div>}
+        </div>
+        <div className="way">
+          <b>Connect a form you already have</b>
+          <p className="small muted">Already sharing a Google Form for this company? Paste its link. New responses arrive here, and the earlier ones are brought in too.</p>
+          {canAuto ? <ConnectExisting d={d} compact />
+            : <p className="small muted" style={{ margin: 0 }}>Needs your Google account connected first. Or paste the script into that form instead.</p>}
+        </div>
+        <div className={`way ${way === 'script' ? 'on' : ''}`}>
+          <b>Use a script</b>
+          <p className="small muted">If you prefer not to connect your account: paste a script into Google Apps Script and press Run (works for a new form or one you have).</p>
+          <button className="btn" onClick={() => { if (!f.token) act('enable'); setWay('script'); }}><Icon n="copy" />Show the script</button>
+        </div>
+      </div>}
+      <details className="mt qlist"><summary className="small">See the {nQ} questions in the default form</summary><SpecPreview spec={spec} /></details>
+    </div>}
 
-    {f.token && W && <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,.85fr) minmax(0,1.15fr)' }}>
+    {W && f.token && (way === 'script' || (!hasForm && f.token && way !== 'auto' && !canAuto)) && <div className="grid2" style={{ gridTemplateColumns: 'minmax(0,.85fr) minmax(0,1.15fr)' }}>
       <div className="card pad">
-        <h3>Connect the form (about 2 minutes)</h3>
-        <ol className="small" style={{ paddingLeft: 18, lineHeight: 1.7, margin: 0 }}>
-          <li>Create a blank Google Form (or open the one you use) and give it a title and a short description of the role.</li>
-          <li>Click the <b>⋮</b> menu (top right) → <b>Apps Script</b>. A new tab opens.</li>
-          <li>Delete everything in the editor, then click <b>Copy script</b> here and paste it in. Press <b>Ctrl + S</b>.</li>
-          <li>In the function list at the top, choose <b>setUp</b> and press <b>▶ Run</b>.</li>
-          <li>Google asks for permission: choose your account → <b>Advanced</b> → <b>Go to … (unsafe)</b> → <b>Allow</b>. (Google says “unsafe” for every script that isn’t published; this one is yours.)</li>
-          <li>Go back to the form tab and refresh: the standard questions are now at the top, and email collection is set to <b>Verified</b>. Add any extra questions the company wants below them.</li>
-          <li>The log says <b>Connected</b>, and this page shows <b>Connected</b> after a refresh. Send the form link to students (use <b>Share</b> on this opportunity).</li>
-          <li>Changed the roles later? Copy the script again, paste it over the old one and run <b>setUp</b> again: the role question is updated, nothing is duplicated.</li>
-          <li>Already have responses? Choose <b>sendExistingResponses</b> and press <b>▶ Run</b> once.</li>
+        <h3>Connect with the script</h3>
+        <p className="small" style={{ marginTop: -4 }}><b>New form</b> (recommended): builds the complete form and connects it.</p>
+        <ol className="small steps">
+          <li>Open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noreferrer">script.google.com → New project</a>.</li>
+          <li>Delete what is in the editor, click <b>Copy script</b> and paste it. Press <b>Ctrl + S</b>.</li>
+          <li>In the function list at the top choose <b>createForm</b> and press <b>▶ Run</b>. Allow access: your account → <b>Advanced</b> → <b>Go to … (unsafe)</b> → <b>Allow</b>.</li>
+          <li>The log shows the student link, and this page shows the form as <b>Connected</b> after a refresh.</li>
         </ol>
-        <div className="note mt8" style={{ fontSize: 12.5 }}><b>What setUp adds</b> (only if missing): University register number · Full name · Mobile number · Resume link for this application (optional){(d.roles || []).length ? <> · {d.roleMode === 'multi' && d.roles.length > 1 ? `Role preference (a grid: 1st choice, 2nd choice… × ${d.roles.map((r) => r.name).join(', ')})` : `Role applying for (one of: ${d.roles.map((r) => r.name).join(', ')})`}</> : null}. Students are matched by register number first, then their Google sign-in email, then mobile.</div>
-        <p className="xs muted mt8">One script per form. If the form is copied for another company, set up the copy from that company’s opportunity.</p>
+        <p className="small mt" style={{ marginBottom: 4 }}><b>A form you already have</b>:</p>
+        <ol className="small steps">
+          <li>Open the form → <b>⋮</b> (top right) → <b>Apps Script</b>, paste the script there and press <b>Ctrl + S</b>.</li>
+          <li>Choose <b>setUp</b> and press <b>▶ Run</b>. It adds register number, name, mobile, resume and role questions if they’re missing, and connects the form.</li>
+          <li>Responses from before? Run <b>sendExistingResponses</b> once.</li>
+        </ol>
+        <p className="xs muted mt8">One script per form. Changed the roles later? Paste the script again and run setUp: the role question is updated, nothing is duplicated.</p>
       </div>
       <div className="card pad">
-        <div className="row mb8"><h3 style={{ margin: 0 }} className="grow">Script for this opportunity</h3><button className="btn primary sm" onClick={() => { copy(formScript(d, url, f.token)); toast('Script copied — paste it in the form’s Apps Script editor'); }}><Icon n="copy" />Copy script</button></div>
-        <pre className="code">{formScript(d, url, showKey ? f.token : '•'.repeat(12))}</pre>
+        <div className="row mb8"><h3 style={{ margin: 0 }} className="grow">Script for this opportunity</h3><button className="btn primary sm" onClick={() => { copy(formScript(d, url, f.token, spec)); toast('Script copied — paste it in Google Apps Script'); }}><Icon n="copy" />Copy script</button></div>
+        <pre className="code">{formScript(d, url, showKey ? f.token : '•'.repeat(12), spec)}</pre>
         <button className="btn sm ghost mt8" onClick={() => setShowKey(!showKey)}>{showKey ? 'Hide key' : 'Show key'}</button>
         <span className="xs muted"> The key works only for this opportunity. Don’t post the script publicly.</span>
       </div>
     </div>}
 
     <Inbox d={d} inbox={inbox} onStudent={onStudent} />
+    {swap && <Modal title="Connect a different form" sub="The current form stops sending to this opportunity. Candidates already added stay." onClose={() => setSwap(false)} footer={<button className="btn" onClick={() => setSwap(false)}>Close</button>}><ConnectExisting d={d} onDone={() => setSwap(false)} /></Modal>}
   </div>;
+}
+
+// Connect a Google Form the team already uses, through the member's connected Google account.
+function ConnectExisting({ d, onDone, compact }) {
+  const st = useStore(); const toast = useToast();
+  const [url, setUrl] = useState('');
+  const [addQ, setAddQ] = useState(true);
+  const [back, setBack] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const go = async (force = false) => {
+    setBusy(true);
+    try {
+      const r = await post(`drives/${d.id}/form/connect`, { url, addQuestions: addQ, backfill: back, force });
+      st.merge('drives', [r.drive]);
+      if (r.moved?.length) st.reload();
+      toast(r.message); setUrl(''); onDone?.();
+    } catch (e) {
+      if (e.status === 409 && await confirm({ title: 'Move this form here?', body: e.message, ok: 'Move it here' })) { setBusy(false); return go(true); }
+      if (e.status !== 409) toast(e.message, { bad: true });
+    } finally { setBusy(false); }
+  };
+  return <div className="col" style={{ gap: 10, alignItems: 'stretch' }}>
+    <Field label="The form’s editor link" hint="Open the form in Google Forms and copy the address from the browser bar (it ends with /edit). The student link won’t work." style={{ margin: 0 }}>
+      <input className="input" value={url} onChange={(e) => setUrl(e.target.value.trim())} placeholder="https://docs.google.com/forms/d/…/edit" />
+    </Field>
+    <label className="check small"><input type="checkbox" checked={back} onChange={(e) => setBack(e.target.checked)} />Bring in the responses it already has</label>
+    <label className="check small"><input type="checkbox" checked={addQ} onChange={(e) => setAddQ(e.target.checked)} />Add register number, name, mobile{(d.roles || []).length ? ' and role' : ''} questions if the form doesn’t have them</label>
+    <div className="row" style={{ gap: 8 }}><button className={`btn ${compact ? '' : 'primary'}`} disabled={busy || !url} onClick={() => go(false)}><Icon n="link" />{busy ? 'Connecting…' : 'Connect form'}</button></div>
+  </div>;
+}
+
+function SpecPreview({ spec }) {
+  const groups = []; let cur = null;
+  for (const q of spec.items) { if (q.type === 'section') { cur = { title: q.title, qs: [] }; groups.push(cur); } else (cur || (cur = groups[groups.push({ title: '', qs: [] }) - 1])).qs.push(q); }
+  return <div className="spec-prev">{groups.map((g, i) => <div key={i}><div className="xs muted spec-h">{g.title}</div>{g.qs.map((q, k) => <div key={k} className="small spec-q">{q.title}{q.required ? <span className="req"> *</span> : <span className="xs muted"> (optional)</span>}{q.choices && q.type !== 'checks' ? <span className="xs muted"> · {q.choices.slice(0, 6).join(', ')}{q.choices.length > 6 ? '…' : ''}</span> : null}{q.type === 'grid' ? <span className="xs muted"> · {q.rows.join(', ')} × {q.columns.join(', ')}</span> : null}</div>)}</div>)}</div>;
 }
 
 function Inbox({ d, inbox, onStudent }) {

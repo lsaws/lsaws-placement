@@ -44,6 +44,9 @@ const P = {
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
   columns: 'M3 3h18v18H3zM9 3v18M15 3v18',
   send: 'M22 2 11 13M22 2l-7 20-4-9-9-4z',
+  form: 'M9 3h6v3H9zM7 4.5H5v16.5h14V4.5h-2M8.5 11h7M8.5 15h7M8.5 18.5h4',
+  external: 'M14 3h7v7M10 14 21 3M19 14v7H3V5h7',
+  alert: 'M12 3 2 20h20zM12 10v4M12 17h.01',
 };
 export function Icon({ n, size = 16, className = '' }) {
   return <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P[n] || P.file} /></svg>;

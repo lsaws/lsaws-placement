@@ -49,10 +49,10 @@ export default function Profile() {
       <div className="col" style={{ gap: 16 }}>
         <ThemeCard />
         {st.canWrite && <div className="card pad">
-          <h3>Email for opportunities</h3>
-          {mail?.connected ? <p className="small" style={{ margin: 0 }}>Connected. Opportunity emails you choose to send go from <b>{mail.sender}</b>.</p>
-            : <p className="small" style={{ margin: 0 }}>Not connected. Connect your Google account to email eligible students when you publish.</p>}
-          <button className="btn sm mt" onClick={() => nav('/staff/settings?tab=mail')}><Icon n="mail" />{mail?.connected ? 'Manage' : 'Connect my email'}</button>
+          <h3>Google account</h3>
+          {mail?.connected ? <p className="small" style={{ margin: 0 }}>Connected as <b>{mail.sender}</b>. Opportunity emails go from this account{mail.forms ? ', and Google Forms are created in its Drive.' : '. Update the script to create Google Forms from the portal.'}</p>
+            : <p className="small" style={{ margin: 0 }}>Not connected. Connect it to email eligible students when you publish and to create opportunity Google Forms with one click.</p>}
+          <button className="btn sm mt" onClick={() => nav('/staff/settings?tab=mail')}><Icon n="link" />{mail?.connected ? 'Manage' : 'Connect my Google account'}</button>
         </div>}
       </div>
     </div>

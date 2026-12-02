@@ -48,11 +48,11 @@ export const FIELDS = [
   { key: 'languages', label: 'Languages known', section: 'personal', type: 'text', match: [/languages? known|^language$/] },
 
   // school
-  { key: 'tenthPct', label: 'Class X %', section: 'school', type: 'pct', required: true, match: [/^10(th)? percentage|^10 percentage/] },
+  { key: 'tenthPct', label: 'Class X %', section: 'school', type: 'pct', required: true, match: [/^(10(th)?|x|class x|class 10|sslc)( std| standard)? ?(percentage|%|marks)/] },
   { key: 'tenthBoard', label: 'Class X board', section: 'school', type: 'text', match: [/10th board/] },
   { key: 'tenthSchool', label: 'Class X school', section: 'school', type: 'text', match: [/10th school|school name \(10/] },
   { key: 'tenthYear', label: 'Class X year of passing', section: 'school', type: 'year', match: [/year of passing.*(10|class x$)/] },
-  { key: 'twelfthPct', label: 'Class XII %', section: 'school', type: 'pct', required: true, match: [/^12th percentage/] },
+  { key: 'twelfthPct', label: 'Class XII %', section: 'school', type: 'pct', required: true, match: [/^(12(th)?|xii|class xii|class 12|puc|hsc)( std| standard)? ?(percentage|%|marks)/] },
   { key: 'twelfthBoard', label: 'Class XII board', section: 'school', type: 'text', match: [/12th board/] },
   { key: 'twelfthSchool', label: 'Class XII school', section: 'school', type: 'text', match: [/12th school|school name ?\(12/] },
   { key: 'twelfthYear', label: 'Class XII year of passing', section: 'school', type: 'year', match: [/12th year|year of passing class xii/] },
@@ -63,7 +63,7 @@ export const FIELDS = [
   { key: 'diplomaYear', label: 'Diploma year of passing', section: 'ug', type: 'year', match: [/diploma year/] },
   { key: 'ugCourse', label: 'UG degree', section: 'ug', type: 'text', required: true, match: [/^ug course|^graduation (course|degree)|graduation couse/] },
   { key: 'ugStream', label: 'UG stream', section: 'ug', type: 'text', match: [/graduation stream/] },
-  { key: 'ugPct', label: 'UG %', section: 'ug', type: 'pct', required: true, match: [/^graduation percentage/] },
+  { key: 'ugPct', label: 'UG %', section: 'ug', type: 'pct', required: true, match: [/^(graduation|ug|degree)( \(ug\))? ?(percentage|%|marks|aggregate)/] },
   { key: 'ugYear', label: 'UG year of passing', section: 'ug', type: 'year', match: [/graduation.*(year|passout)|year of passing.*graduation/] },
   { key: 'ugInstitute', label: 'UG college', section: 'ug', type: 'text', match: [/graduation institute|ug institute/] },
   { key: 'ugUniversity', label: 'UG university', section: 'ug', type: 'text', match: [/^university name/] },

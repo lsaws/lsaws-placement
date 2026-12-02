@@ -5,6 +5,7 @@ import { HttpError, json, now, readBody, audit } from './core.js';
 import { put, getSettings } from './domain.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { isPast, fmtDeadline, fmtDateIST } from '../../shared/time.js';
+import { buildFormSpec } from '../../shared/formspec.js';
 
 const token = () => Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, '0')).join('');
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,15 +19,18 @@ export async function getMail(env, email) {
 async function setMail(env, email, m) {
   await env.DB.prepare('INSERT INTO kv(k,v,updated) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v,updated=excluded.updated').bind(kk(email), JSON.stringify(m), now()).run();
 }
-const publicMail = (m) => ({ key: m.key || '', url: m.url || '', connected: !!(m.url && m.connectedAt), connectedAt: m.connectedAt || '', sender: m.sender || '', lastSent: m.lastSent || null, quota: m.quota ?? null });
+export const SCRIPT_VERSION = 3; // 2: create forms · 3: connect existing forms
+const publicMail = (m) => ({ key: m.key || '', url: m.url || '', connected: !!(m.url && m.connectedAt), connectedAt: m.connectedAt || '', sender: m.sender || '', lastSent: m.lastSent || null, quota: m.quota ?? null, version: m.version || 1, latest: SCRIPT_VERSION, forms: (m.version || 1) >= SCRIPT_VERSION });
+const OLD_SCRIPT = 'Your Google connection uses an older script. Update it once: Settings & data → My Google account → Copy script, paste it over the old one, Save, run authorize, then Deploy → Manage deployments → ✎ Edit → Version: New version → Deploy, and click Check again.';
 
-async function callScript(m, payload) {
+export async function callScript(m, payload) {
+  if (!m?.url) throw new HttpError(400, 'Connect your Google account first: Settings & data → My Google account.');
   let r;
   try {
     r = await fetch(m.url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: m.key, ...payload }), redirect: 'follow' });
-  } catch (e) { throw new HttpError(502, 'Could not reach the Google script. Check the web app link in Settings → Email.'); }
+  } catch (e) { throw new HttpError(502, 'Could not reach the Google script. Check the web app link in Settings & data → My Google account.'); }
   const text = await r.text();
-  let j; try { j = JSON.parse(text); } catch { throw new HttpError(502, 'The Google script did not answer properly. Open Settings → Email and check the set-up (deploy as “Web app”, access “Anyone”).'); }
+  let j; try { j = JSON.parse(text); } catch { throw new HttpError(502, 'The Google script did not answer properly. Open Settings & data → My Google account and check the set-up (deploy as “Web app”, access “Anyone”).'); }
   if (!j.ok) throw new HttpError(502, 'Google script: ' + (j.error || 'failed'));
   return j;
 }
@@ -45,11 +49,48 @@ export async function mailRoute(env, request, me) {
     if (!m.key) throw new HttpError(400, 'Make a key first');
     const t = { ...m, url };
     const j = await callScript(t, { test: true, to: me.email, subject: `${(await getSettings(env)).portalName || 'Placement portal'}: email is connected`, html: `<p>This test confirms that the placement portal can send opportunity emails from this account.</p><p>Sent at ${esc(new Date().toISOString())} by ${esc(me.email)}.</p>` });
-    Object.assign(m, { url, connectedAt: now(), sender: j.sender || '', quota: j.remaining ?? null });
+    Object.assign(m, { url, connectedAt: now(), sender: j.sender || '', quota: j.remaining ?? null, version: +j.version || 1 });
     await setMail(env, me.email, m); await audit(env, me.email, 'mail.connect', j.sender || '');
     return json({ ...publicMail(m), test: `A test email was sent to ${me.email}.` });
   }
+  if (b.action === 'check') {
+    const j = await callScript(m, { action: 'ping' });
+    Object.assign(m, { sender: j.sender || m.sender, version: +j.version || 1, quota: j.remaining ?? m.quota });
+    await setMail(env, me.email, m);
+    return json(publicMail(m));
+  }
   throw new HttpError(400, 'Unknown action');
+}
+
+const hookToken = () => token();
+// POST /api/drives/:id/form/create — builds the full default Google Form in the signed-in member's Google account
+// (through their connected script) and connects it to this opportunity.
+export async function createDriveForm(env, drive, me, origin) {
+  const m = await getMail(env, me.email);
+  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Connect your Google account first: Settings & data → My Google account. It takes about 3 minutes, once.');
+  const ping = await callScript(m, { action: 'ping' });
+  if ((+ping.version || 1) < SCRIPT_VERSION) {
+    m.version = +ping.version || 1; await setMail(env, me.email, m);
+    throw new HttpError(400, OLD_SCRIPT);
+  }
+  const settings = await getSettings(env);
+  const f = { ...(drive.form || {}) };
+  // a new form gets a new key, so an older form of this opportunity stops sending
+  f.token = f.formId || !f.token ? hookToken() : f.token;
+  f.enabled = true;
+  await put(env, 'drives', { ...drive, form: f }); // the key must be live before the script's connection check arrives
+  const spec = buildFormSpec(drive, settings);
+  const j = await callScript(m, { action: 'createForm', spec, hookUrl: `${origin}/api/hooks/form/${drive.id}`, hookKey: f.token });
+  if (!j.formId) throw new HttpError(502, 'Google did not return the new form. Try again in a minute.');
+  const fresh = (await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(drive.id).first());
+  const cur = fresh ? JSON.parse(fresh.data) : drive;
+  const t = now();
+  const form = { ...(cur.form || {}), ...f, enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || spec.title).slice(0, 200), createdVia: 'account', existingForm: false, existing: 0, backfillAt: '', added: [], movedTo: '', createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt && cur.form?.formId === j.formId ? cur.form.connectedAt : t, questions: spec.items.filter((x) => x.type !== 'section').length };
+  const d = { ...cur, id: drive.id, form, updated: t };
+  await put(env, 'drives', d);
+  m.version = Math.max(+j.version || 2, m.version || 1); await setMail(env, me.email, m);
+  await audit(env, me.email, 'form.create', `${drive.companyName} ${drive.role}`, form.formTitle);
+  return json({ drive: d, message: `Google Form created in ${j.sender || me.email}'s Drive and connected.` });
 }
 
 function eligibleEmails(students, offersBy, drive, appliedIds) {
@@ -89,7 +130,7 @@ ${formUrl ? `<p style="margin:0 0 14px">Or apply through the Google Form: <a hre
 export async function notifyDrive(env, request, drive, me, origin) {
   const b = await readBody(request);
   const m = await getMail(env, me.email);
-  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Your email is not connected yet. Set it up once in Settings & data → My email.');
+  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Your email is not connected yet. Set it up once in Settings & data → My Google account.');
   if (!['Open'].includes(drive.status)) throw new HttpError(400, 'Publish the opportunity (status Open) before emailing students.');
   if (drive.deadline && isPast(drive.deadline)) throw new HttpError(400, 'The deadline has passed.');
   const settings = await getSettings(env);
@@ -127,7 +168,7 @@ export async function notifyDrive(env, request, drive, me, origin) {
 // POST /api/drives/:id/notify-rest — send the addresses that hit the daily limit last time
 export async function notifyRest(env, drive, me, origin) {
   const m = await getMail(env, me.email);
-  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Your email is not connected yet. Set it up once in Settings & data → My email.');
+  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Your email is not connected yet. Set it up once in Settings & data → My Google account.');
   if (!drive.mailWaiting?.length) return json({ drive, message: 'Nothing waiting.' });
   const settings = await getSettings(env);
   const mail = body(drive, settings, origin, { reminder: false, formUrl: drive.form?.formUrl || '' });
@@ -136,4 +177,47 @@ export async function notifyRest(env, drive, me, origin) {
   await put(env, 'drives', d);
   await audit(env, me.email, 'mail.rest', `${drive.companyName} ${drive.role}`, `${j.sentStudents} sent`);
   return json({ drive: d, message: `Sent ${j.sentStudents} more${j.unsent?.length ? `; ${j.unsent.length} still waiting` : ''}.` });
+}
+
+// Form id from what the team pastes: the editor link (…/forms/d/<id>/edit) or the bare id.
+export function parseFormId(v) {
+  const t = String(v || '').trim();
+  if (/forms\.gle\//i.test(t) || /\/forms\/d\/e\//i.test(t)) throw new HttpError(400, 'That is the link students use. Open the form in Google Forms (as its owner or an editor) and copy the address from the browser bar: it contains /edit.');
+  const m = t.match(/\/forms\/(?:u\/\d+\/)?d\/([A-Za-z0-9_-]{20,120})/) || t.match(/^([A-Za-z0-9_-]{20,120})$/);
+  if (!m) throw new HttpError(400, 'Paste the Google Form’s editor link (it looks like https://docs.google.com/forms/d/…/edit).');
+  return m[1];
+}
+
+// POST /api/drives/:id/form/connect { url, addQuestions, backfill, force }
+// Connects a Google Form the team already uses (and its earlier responses) through the member's connected account.
+export async function connectDriveForm(env, request, drive, me, origin) {
+  const b = await readBody(request);
+  const formId = parseFormId(b.url);
+  const m = await getMail(env, me.email);
+  if (!m.url || !m.connectedAt) throw new HttpError(400, 'Connect your Google account first: Settings & data → My Google account. It takes about 3 minutes, once.');
+  const ping = await callScript(m, { action: 'ping' });
+  if ((+ping.version || 1) < SCRIPT_VERSION) { m.version = +ping.version || 1; await setMail(env, me.email, m); throw new HttpError(400, OLD_SCRIPT); }
+  const others = (await env.DB.prepare("SELECT id, json_extract(data,'$.companyName') AS co, json_extract(data,'$.role') AS role FROM drives WHERE json_extract(data,'$.form.formId')=? AND id!=?").bind(formId, drive.id).all()).results;
+  if (others.length && !b.force) throw new HttpError(409, `This form is connected to ${others.map((o) => `${o.co} – ${o.role}`).join(', ')}. Connecting it here moves it: new responses will come to this opportunity instead.`);
+  const f = { ...(drive.form || {}) };
+  f.token = (f.formId && f.formId !== formId) || !f.token ? hookToken() : f.token;
+  f.enabled = true;
+  await put(env, 'drives', { ...drive, form: f });
+  const roles = (drive.roles || []).map((r) => r.name).filter(Boolean);
+  const picks = drive.roleMode === 'multi' && roles.length > 1 ? Math.min(+drive.maxRoles || roles.length, roles.length) : 1;
+  const j = await callScript(m, { action: 'connectForm', formId, hookUrl: `${origin}/api/hooks/form/${drive.id}`, hookKey: f.token, addQuestions: b.addQuestions !== false, backfill: b.backfill !== false, roles, rolePicks: picks });
+  const fresh = await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(drive.id).first();
+  const cur = fresh ? JSON.parse(fresh.data) : drive;
+  const t = now();
+  const form = { ...(cur.form || {}), ...f, enabled: true, ineligible: f.ineligible || 'accept', createdAt: f.createdAt || t, formId: String(j.formId || formId).slice(0, 120), formUrl: String(j.url || '').slice(0, 400), editUrl: String(j.editUrl || '').slice(0, 400), formTitle: String(j.title || '').slice(0, 200), createdVia: 'account', existingForm: true, createdBy: me.email, madeAt: t, connectedAt: cur.form?.connectedAt || t, existing: +j.responses || 0, backfillAt: b.backfill !== false && +j.responses ? t : '', added: Array.isArray(j.added) ? j.added.slice(0, 10) : [], questions: +j.questions || 0, movedTo: '' };
+  await put(env, 'drives', { ...cur, id: drive.id, form, updated: t });
+  for (const o of others) {
+    const od = await env.DB.prepare('SELECT data FROM drives WHERE id=?').bind(o.id).first();
+    if (!od) continue;
+    const x = JSON.parse(od.data);
+    x.form = { ...(x.form || {}), enabled: false, formId: '', movedTo: `${drive.companyName} – ${drive.role}`, movedAt: t };
+    await put(env, 'drives', { ...x, id: o.id, updated: t });
+  }
+  await audit(env, me.email, 'form.connect', `${drive.companyName} ${drive.role}`, `${form.formTitle}${form.existing ? ` · ${form.existing} earlier responses` : ''}${others.length ? ' (moved)' : ''}`);
+  return json({ drive: { ...cur, id: drive.id, form }, moved: others.map((o) => o.id), message: `Connected “${form.formTitle}”.${form.backfillAt ? ` Its ${form.existing} earlier responses are on their way and appear within a few minutes.` : ''}` });
 }

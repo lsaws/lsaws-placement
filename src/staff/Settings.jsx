@@ -16,7 +16,7 @@ export default function Settings({ onBrand }) {
   const [tab, setTab] = useState(() => new URLSearchParams(location.search).get('tab') || (st.isAdmin ? 'brand' : 'data'));
   return <>
     <PageHead title="Settings & data" sub={st.isAdmin ? 'Branding, student portal rules, imports and backups.' : 'Imports and exports. Other settings are managed by the placement head.'} />
-    <Tabs value={tab} onChange={setTab} tabs={[st.isAdmin && { k: 'brand', l: 'Branding' }, st.isAdmin && { k: 'portal', l: 'Student portal' }, st.canWrite && { k: 'data', l: 'Data & import' }, st.canWrite && { k: 'mail', l: 'My email' }, st.isAdmin && { k: 'audit', l: 'Audit log' }].filter(Boolean)} />
+    <Tabs value={tab} onChange={setTab} tabs={[st.isAdmin && { k: 'brand', l: 'Branding' }, st.isAdmin && { k: 'portal', l: 'Student portal' }, st.canWrite && { k: 'data', l: 'Data & import' }, st.canWrite && { k: 'mail', l: 'My Google account' }, st.isAdmin && { k: 'audit', l: 'Audit log' }].filter(Boolean)} />
     {tab === 'brand' && <Brand onBrand={onBrand} />}
     {tab === 'portal' && <Portal />}
     {tab === 'data' && <Data />}

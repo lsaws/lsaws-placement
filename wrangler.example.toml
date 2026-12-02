@@ -8,3 +8,8 @@ pages_build_output_dir = "dist"
 binding = "DB"
 database_name = "college-placement-db"
 database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+
+# Optional: AI reading of job descriptions (Cloudflare Workers AI). In the dashboard: Pages project → Settings →
+# Bindings → Add → Workers AI → variable name AI. Locally it needs a Cloudflare login, so it stays off here.
+# [ai]
+# binding = "AI"

@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.4.0
+- **Fill an opportunity from the JD**: *Opportunities → From a JD*, or *Fill from JD* in the editor. Paste the company's email and/or drop PDF, Word (.docx) or text files (several at once). The built-in reader (`shared/jdparse.js`, no network) finds company, role, type, location, work mode, CTC, pay text, stipend, bond, apply-by date and time, drive date and mode, openings, HR contact, selection process, the description sections, skills and eligibility (programmes, specialisations, batch, X/XII/UG/PG %, backlogs, gender); several JDs become roles, with pay matched from a salary email. The college's own forward/signature is ignored. A review screen with tick boxes; nothing typed is replaced unless ticked.
+- **Optional AI reading** through Cloudflare Workers AI (binding `AI`, Llama 3.3 70B, JSON schema output), merged with the built-in reader; falls back quietly when the binding is missing or the free daily allowance is used up.
+- PDF (`pdfjs-dist`) and Word (`fflate`) readers load only when a file is dropped.
+
+## 1.3.1
+- **Connect a Google Form you already use**: opportunity → Google Form → *Connect a form you already have*, paste the form's editor link. New responses arrive by themselves, earlier responses are brought in (in the background, a few minutes at a time), and missing register number / name / mobile / role questions can be added. Works through the account script, now version 3 (`connectForm`, `runBackfill`); older connections are told how to update.
+- One form feeds one opportunity: connecting it elsewhere asks first, then switches the old connection off and records where it went. *Connect a different form…* in the form card's menu.
+- The student (`/d/e/…`) link and forms the account cannot open are refused with a clear message.
+
+## 1.3.0
+- **Eligibility on every candidate**: candidates from the portal, a Google Form, the team or an import are checked live against the opportunity's rules on the college record. *Not eligible* chip with reasons, a banner with the count and **Show them**, a *Meets the rules / Not eligible* filter, and an *Eligibility* column in company exports.
+- **Form answers kept apart from the record**: the candidate window separates the opportunity's answers from *details the student typed in the form*, compared with the college record (close vs real conflicts). Exports use the record unless the typed details are ticked. Header matching now recognises "Graduation (UG) Percentage", "Class X %", "XII %" and similar.
+- **Profile filling**: a form response fills only empty profile fields; nothing the college entered is overwritten.
+- **Complete default Google Form** (`shared/formspec.js`): 40+ questions in sections (identity and programme, contact, X/XII, graduation and current programme, experience, the opportunity's roles and questions, resume and declaration); programmes and specialisations come from Batches & programmes.
+- **One-click form creation**: the Google account script (version 2; *Settings & data → My Google account*, previously *My email*) can now create the form in the member's Drive, connect it and keep it connected when the key changes. Version 1 connections are told how to update.
+- Copy-paste script gains **createForm** (new, complete form) next to **setUp** (existing form).
+- **Connected form shown** on the opportunity header, the Google Form tab (title, student and edit links, creator, responses, inbox, last response) and the opportunities list.
+- UI fixes: candidates toolbar, round filter only when useful, facts grid, round-schedule rows, stray separators, phone layout of the opportunity page, dark-mode initials.
+
 ## 1.2.0
 - **India-time engine** (`shared/time.js`) used by both the server and the screens. Fixes Excel dates importing one day early, “days left” rounding the wrong way, and times shifting on devices set to another time zone.
 - **Deadline with a time**: “Apply by” accepts an optional time (stored as `YYYY-MM-DDTHH:mm`, IST); date-only deadlines close at 11:59 pm. Live countdown chips, a banner with *Close applications* / *Extend by a day* when an open opportunity is past its deadline, timed calendar (.ics) events, readable deadlines in Excel exports.

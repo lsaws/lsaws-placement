@@ -60,6 +60,7 @@ export default function Drives() {
     <PageHead title="Opportunities" sub="Every company drive and internship: who is eligible, who applied, and where each candidate stands.">
       <ExportMenu onExcel={exportAll} onJson={exportJson} />
       {st.canWrite && <button className="btn" onClick={() => setImporting(true)}><Icon n="up" />Import</button>}
+      {st.canWrite && <button className="btn" onClick={() => setEditing({ __jd: true })} title="Paste the company's email or drop the JD files"><Icon n="file" />From a JD</button>}
       {st.canWrite && <button className="btn primary" onClick={() => setEditing({})}><Icon n="plus" />New opportunity</button>}
     </PageHead>
     <div className="toolbar">
@@ -71,18 +72,18 @@ export default function Drives() {
       <thead><tr>{th('Company & role', 'company', 'sc1')}{th('CTC', 'ctc', 'num')}{th('Apply by', 'deadline')}<th>Drive</th>{th('Eligible', 'eligible', 'num')}{th('Applied', 'applied', 'num')}<th className="num">Shortlisted</th>{th('Selected', 'selected', 'num')}{th('Status', 'status')}</tr></thead>
       <tbody>{pg.items.map(({ d, c }) => {
         return <tr key={d.id} className="click" onClick={() => nav(`/staff/opportunities/${d.id}`)}>
-          <td className="sc1" style={{ minWidth: 260 }}><div className="co-cell"><CompanyLogo company={st.companyOf(d)} name={d.companyName} size={34} /><div className="who" style={{ minWidth: 0 }}><b className="trunc" style={{ display: 'block' }}>{d.companyName}</b><span>{d.role || d.title || '—'} · {d.type}{d.location ? ` · ${d.location}` : ''}{d.roles?.length ? ` · ${d.roles.length} roles` : ''}</span></div></div></td>
+          <td className="sc1" style={{ minWidth: 260 }}><div className="co-cell"><CompanyLogo company={st.companyOf(d)} name={d.companyName} size={34} /><div className="who" style={{ minWidth: 0 }}><b className="trunc" style={{ display: 'block' }}>{d.companyName}</b><span>{[d.role || d.title || '—', d.type, d.location, d.roles?.length ? `${d.roles.length} roles` : ''].filter(Boolean).join(' · ')}</span></div></div></td>
           <td className="num nowrap">{d.ctc ? lpa(d.ctc) : <span className="muted">{d.ctcText || d.stipend || '—'}</span>}</td>
           <td className="nowrap">{d.deadline ? <><div>{fmtDeadline(d.deadline, { short: true })}</div>{d.status === 'Open' && <div style={{ marginTop: 3 }}><Countdown deadline={d.deadline} /></div>}</> : '—'}</td>
           <td className="nowrap">{d.driveDate ? fmtShort(d.driveDate) : '—'}</td>
           <td className="num">{c.eligible}</td><td className="num"><b>{c.applied}</b></td><td className="num">{c.shortlisted}</td><td className="num">{c.selected ? <Chip tone="ok">{c.selected}</Chip> : 0}</td>
-          <td><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></td>
+          <td><div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}><Chip tone={DS_TONE[d.status]}>{d.status}</Chip>{(d.form?.formUrl || d.form?.formTitle) && <span className={`form-dot ${d.form.enabled === false ? 'off' : ''}`} title={`Google Form${d.form.enabled === false ? ' (switched off)' : ''}: ${d.form.formTitle || ''}`}><Icon n="form" size={13} /></span>}</div></td>
         </tr>;
       })}</tbody></table></div>{pg.bar}</>
       : <Empty title={st.drives.length ? 'No opportunities match' : 'No opportunities yet'} action={st.canWrite && !st.drives.length && <button className="btn primary" onClick={() => setEditing({})}><Icon n="plus" />New opportunity</button>}>{st.drives.length ? 'Try another filter.' : 'Add the first company drive. Set who is eligible, then publish it so students can apply.'}</Empty>}
     </div>
     {importing && <ImportDrives onClose={() => setImporting(false)} />}
-    {editing && <DriveEditor drive={editing.id ? editing : null} onClose={() => setEditing(null)} onSaved={(d) => { setEditing(null); nav(`/staff/opportunities/${d.id}`); }} />}
+    {editing && <DriveEditor drive={editing.id ? editing : null} startWithJD={!!editing.__jd} onClose={() => setEditing(null)} onSaved={(d) => { setEditing(null); nav(`/staff/opportunities/${d.id}`); }} />}
   </>;
 }
 

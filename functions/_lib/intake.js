@@ -2,7 +2,8 @@
 // Responses land on the opportunity they belong to (or in that opportunity's form inbox if no student matches).
 import { HttpError, json, now, today, rid, parse, audit, batchRun, timingEq, readBody, rawJson } from './core.js';
 import { get, put, cleanProfile, newStudent, studentIndex, rawByIds, assertUnique, newApp, moveStage, getSettings } from './domain.js';
-import { mapHeaders, normReg, normEmail, last10, splitName, titleCase } from '../../shared/fields.js';
+import { mapHeaders, normReg, normEmail, last10, splitName, titleCase, COLLEGE_OWNED } from '../../shared/fields.js';
+import { getMail, callScript } from './mail.js';
 import { checkEligibility } from '../../shared/eligibility.js';
 import { hasRoles, matchRoles, ROLE_QUESTION } from '../../shared/roles.js';
 import { isPast } from '../../shared/time.js';
@@ -53,6 +54,18 @@ async function activeOffers(env, sid) {
   return r[0][0];
 }
 
+// Fill only the EMPTY fields of the student's profile from the form (never overwrites what the college has).
+const NO_FILL = new Set([...COLLEGE_OWNED, 'firstName', 'lastName', 'resumeUrl']);
+export function fillBlanks(s, profile) {
+  const p = cleanProfile(profile || {});
+  const filled = [];
+  for (const [k, v] of Object.entries(p)) {
+    if (NO_FILL.has(k) || v === '' || v == null) continue;
+    if (s[k] === '' || s[k] == null) { s[k] = v; filled.push(k); }
+  }
+  return filled;
+}
+
 // Create or update the application for one student from one form response.
 async function applyFromForm(env, drive, studentId, r, actor, extraFlags = {}) {
   const ex = await env.DB.prepare('SELECT id,drive_id,student_id,data FROM apps WHERE drive_id=? AND student_id=?').bind(drive.id, studentId).first();
@@ -95,7 +108,8 @@ export async function formHook(env, request, driveId) {
   const meta = (o) => env.DB.prepare(`UPDATE drives SET data=json_set(data,${Object.keys(o).map((k) => `'$.form.${k}', ?`).join(',')}), updated=? WHERE id=?`).bind(...Object.values(o), t, drive.id);
 
   if (b.test) {
-    await meta({ connectedAt: t, formTitle: String(b.formTitle || '').slice(0, 200), formUrl: /^https:\/\//.test(String(b.formUrl || '')) ? String(b.formUrl).slice(0, 300) : '' }).run();
+    const link = (u) => (/^https:\/\/docs\.google\.com\//.test(String(u || '')) || /^https:\/\/forms\.gle\//.test(String(u || '')) ? String(u).slice(0, 400) : '');
+    await meta({ connectedAt: t, formTitle: String(b.formTitle || '').slice(0, 200), formUrl: link(b.formUrl), editUrl: link(b.editUrl), formId: String(b.formId || '').replace(/[^\w-]/g, '').slice(0, 120), existing: Math.max(0, Math.min(1e6, parseInt(b.existing, 10) || 0)) }).run();
     await audit(env, 'google-form', 'form.connected', `${drive.companyName} ${drive.role}`);
     return json({ ok: true, status: 'connected', opportunity: `${drive.companyName} — ${drive.role}` });
   }
@@ -120,12 +134,14 @@ export async function formHook(env, request, driveId) {
   if (!hit) return toInbox('Unmatched');
 
   const s = await get(env, 'students', hit.id);
+  const filled = fillBlanks(s, r.profile);
+  if (filled.length) { s.updated = t; await put(env, 'students', s); }
   const el = checkEligibility(s, drive.eligibility, { offers: await activeOffers(env, s.id), drive });
   if (!el.ok && drive.form.ineligible === 'inbox') return toInbox('Not eligible', { studentId: s.id, reasons: el.reasons });
   const { status } = await applyFromForm(env, drive, s.id, r, actor, el.ok ? {} : { ineligible: el.reasons });
   // clear any earlier inbox item for the same response
   await batchRun(env, [env.DB.prepare('DELETE FROM intake WHERE id=?').bind(inboxId), meta({ lastAt: t }), env.DB.prepare("UPDATE drives SET data=json_set(data,'$.form.count',coalesce(json_extract(data,'$.form.count'),0)+?) WHERE id=?").bind(status === 'added' ? 1 : 0, drive.id)]);
-  await audit(env, actor, 'form.apply', `${drive.companyName} ${drive.role}`, `${status}: ${s.regNo}${el.ok ? '' : ' (not eligible)'}${r.late ? ' (late)' : ''}`);
+  await audit(env, actor, 'form.apply', `${drive.companyName} ${drive.role}`, `${status}: ${s.regNo}${el.ok ? '' : ' (not eligible)'}${r.late ? ' (late)' : ''}${filled.length ? ` · filled ${filled.join(', ')}` : ''}`);
   return json({ ok: true, status });
 }
 
@@ -135,7 +151,15 @@ export async function driveForm(env, request, drive, me) {
   const f = { ...(drive.form || {}) };
   if (b.action === 'enable') { if (!f.token) f.token = token(); f.enabled = true; f.createdAt = f.createdAt || now(); }
   else if (b.action === 'disable') f.enabled = false;
-  else if (b.action === 'regenerate') { f.token = token(); f.enabled = true; f.connectedAt = ''; }
+  else if (b.action === 'regenerate') {
+    f.token = token(); f.enabled = true; f.connectedAt = '';
+    if (f.createdVia === 'account' && f.formId) {
+      if (f.createdBy !== me.email) throw new HttpError(400, `This form was made from ${f.createdBy}'s Google account. Ask them to make the new key, or create a new form.`);
+      const m = await getMail(env, me.email);
+      await callScript(m, { action: 'rekey', formId: f.formId, hookKey: f.token });
+      f.connectedAt = now();
+    }
+  }
   if (['accept', 'inbox'].includes(b.ineligible)) f.ineligible = b.ineligible;
   f.ineligible = f.ineligible || 'accept';
   const d = { ...drive, form: f, updated: now() };
@@ -172,6 +196,7 @@ export async function intakeRoute(env, request, id, me) {
   if (!sid || !ID_RE.test(sid)) throw new HttpError(400, 'Choose a student');
   const s = created || (await get(env, 'students', sid));
   if (!s) throw new HttpError(404, 'Student not found');
+  if (!created && fillBlanks(s, rec.profile).length) { s.updated = now(); await put(env, 'students', s); }
   const el = checkEligibility(s, drive.eligibility, { offers: await activeOffers(env, s.id), drive });
   const { app } = await applyFromForm(env, drive, s.id, { answers: rec.answers || {}, profile: rec.profile || {}, responseId: rec.responseId, at: rec.at, late: rec.late, roles: formRoles(drive, rec.answers) }, me.email, el.ok ? {} : { ineligible: el.reasons });
   await batchRun(env, [env.DB.prepare('DELETE FROM intake WHERE id=?').bind(id), env.DB.prepare("UPDATE drives SET data=json_set(data,'$.form.count',coalesce(json_extract(data,'$.form.count'),0)+1) WHERE id=?").bind(drive.id)]);

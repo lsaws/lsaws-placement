@@ -15,9 +15,11 @@ Built for Indian colleges and B-schools. Runs free on **Cloudflare Pages + D1**,
   - *Several roles in one drive*: when one company hires for Sales, HR and Finance at once, students pick one role or rank several; the team filters, assigns and exports by role, and offers carry that role's CTC.
   - *Eligibility*: programme, major/minor, minimum X / XII / UG / current %, backlogs, UG degree, gender, batch and placed-student policy, with a live list of who qualifies.
   - *Rounds*: LS Forge defaults plus Online Test, GD, PI…, and custom questions per company.
+- **Fill from the JD**: paste the company's email or drop the JD files (PDF, Word, several at once) and the opportunity is filled in for you to check: details, pay, apply-by date and time, HR contact, description sections, eligibility rules, and one role per JD. Optional AI wording through Cloudflare Workers AI.
 - **Check and publish**: before an opportunity goes live you see it exactly as students will, with how many qualify and warnings for anything missing.
-- **Optional email on publish**: tick a box to email the eligible students (and tell the team) from the publisher's own Google account. Nothing is sent unless ticked.
-- **Google Form applications**: connect a company's Google Form to an opportunity once; every response lands as a candidate, matched by register number, email or mobile. Unmatched responses wait in a form inbox.
+- **Optional email on publish**: tick a box to email the eligible students (and tell the team) from the publisher's own Google account (connected once in *My Google account*). Nothing is sent unless ticked.
+- **Google Form applications**: click **Create Google Form** and the complete application form (40+ questions in sections) is made in your Google Drive and connected; or paste the link of a form you already use and it is connected, with its earlier responses brought in; or use a script. Every response lands as a candidate, matched by register number, email or mobile, and fills empty profile fields. The opportunity shows which form is connected, with its links and response count. Unmatched responses wait in a form inbox.
+- **Not eligible, at a glance**: every candidate, however added, is checked against the opportunity's rules on the college record, with the reasons, a filter and an export column. Details typed in a form are compared with the record so mismatches stand out.
 - **Selection tracking**: change rounds one by one, in bulk, by dragging cards on a board, or by pasting the company's shortlist. Reaching *Selected* records the offer and marks the student placed.
 - **Share kit**: a ready WhatsApp / email message for each opportunity with the portal and form links.
 - **Exports for companies**: pick the columns they asked for.
@@ -46,8 +48,9 @@ Built for Indian colleges and B-schools. Runs free on **Cloudflare Pages + D1**,
 | ![Board](docs/screenshots/opportunity-board.png) | ![Batches and programmes](docs/screenshots/batches-programmes.png) |
 | ![Student view of a job description](docs/screenshots/student-job-description.png) | ![Student applications](docs/screenshots/student-applications.png) |
 | ![Check and publish](docs/screenshots/publish-preview.png) | ![Roles in one opportunity](docs/screenshots/roles.png) |
-| ![Google Form connection](docs/screenshots/google-form.png) | ![Overview](docs/screenshots/overview.png) |
+| ![Google Form connected to an opportunity](docs/screenshots/google-form.png) | ![Overview](docs/screenshots/overview.png) |
 | ![My profile with theme, password and sign out](docs/screenshots/profile.png) | ![Dark theme](docs/screenshots/dark-theme.png) |
+| ![Create the Google Form with one click](docs/screenshots/google-form-create.png) | |
 
 ## Get started
 

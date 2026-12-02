@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useStore } from './StaffApp.jsx';
 import { Icon, Chip, Empty, Tabs, Seg, SearchBox, Rail, StageChip, Track, Modal, Field, Menu, CompanyLogo, useSort, sortRows, usePager, useSelection, useToast, confirm, useDebounced, SortMenu, Stat, Person, stageTone, Countdown } from '../ui.jsx';
-import { stageList, isClosed, reachedOffer, CLOSED_OUTCOMES } from '../../shared/stages.js';
+import { stageList, isClosed, reachedOffer, CLOSED_OUTCOMES, ACTIVE_OFFER } from '../../shared/stages.js';
 import { checkEligibility, describeEligibility } from '../../shared/eligibility.js';
 import { FIELDS, FIELD, fullName, mapHeaders, normReg, normEmail, last10, splitName, titleCase } from '../../shared/fields.js';
 import { post, patch, del } from '../lib/api.js';
@@ -10,7 +10,7 @@ import { fmtDate, fmtShort, fmtDT, lpa, pct, headerIndex, todayISO } from '../li
 import { downloadXlsx, downloadJson, readSheets, readAny } from '../lib/sheets.js';
 import { JDView } from '../components/JobDescription.jsx';
 import FormIntake from './FormIntake.jsx';
-import { hasRoles, roleName } from '../../shared/roles.js';
+import { hasRoles, roleName, ROLE_QUESTION } from '../../shared/roles.js';
 import ShareKit from './ShareKit.jsx';
 import PublishPreview, { emailAfterPublish } from './PublishPreview.jsx';
 import { DS_TONE, driveCounts } from './Drives.jsx';
@@ -22,8 +22,48 @@ import { dateToYMD, fmtDeadline, isPast, todayIST, hasTime } from '../../shared/
 const extendDay = (v) => { const base = String(v).slice(0, 10) < todayIST() ? todayIST() : String(v).slice(0, 10); const t = new Date(Date.parse(base + 'T12:00:00Z') + 86400000).toISOString().slice(0, 10); return hasTime(v) ? `${t}${String(v).slice(10)}` : t; };
 
 export const SOURCE_LABEL = { student: 'Portal', form: 'Google Form', team: 'Added by team', import: 'Imported' };
+const SOURCE_TEXT = { student: 'by the student on the portal', form: 'through the Google Form', team: 'added by the team', import: 'imported' };
 const TOP = { cand: 'cand', elig: 'cand', import: 'cand', board: 'rounds', results: 'rounds', form: 'form', about: 'about' };
-export const appFlags = (a) => [a.form?.late && 'Late', a.form?.ineligible?.length && 'Not eligible', a.form?.roleText && 'Role not recognised'].filter(Boolean);
+// Eligibility of one candidate right now, from the master record (offers from this same opportunity don't count against them).
+export function candElig(st, d, a, s) {
+  const mine = st.offersByStudent.get(s.id) || [];
+  const others = mine.filter((o) => ACTIVE_OFFER.includes(o.status) && o.driveId !== d.id).length;
+  const own = mine.some((o) => o.driveId === d.id);
+  const stu = { ...s, resumeUrl: a.resumeUrl || s.resumeUrl, placementStatus: s.placementStatus === 'Placed' && own && !others ? 'Unplaced' : s.placementStatus };
+  return checkEligibility(stu, d.eligibility, { offers: others, drive: d });
+}
+export const appFlags = (a, el) => [a.form?.late && 'Late', (el ? !el.ok : a.form?.ineligible?.length) && 'Not eligible', a.form?.roleText && 'Role not recognised'].filter(Boolean);
+const flagWhy = (x, a, el) => (x === 'Not eligible' ? ((el ? el.reasons : a.form?.ineligible) || []).join('; ') : x === 'Late' ? 'Submitted after the deadline or after applications closed' : `Role answer not recognised: ${a.form?.roleText || ''}`);
+// Split a candidate's answers into the company's own questions and the profile details typed in the form.
+export function splitAnswers(d, answers) {
+  const keys = Object.keys(answers || {});
+  const norm = (x) => String(x || '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const qOf = (k) => (d.questions || []).find((x) => x.id === k || norm(x.label) === norm(k));
+  const { map } = mapHeaders(keys.filter((k) => !qOf(k) && !ROLE_QUESTION.test(k)));
+  const own = [], typed = [];
+  for (const k of keys) {
+    const q = qOf(k);
+    if (!q && (map[k] || /^declaration$/i.test(k))) typed.push({ q: k, v: answers[k], key: map[k] || '' });
+    else own.push({ q: q?.label || k, v: answers[k], key: k });
+  }
+  return { own, typed };
+}
+// Compare a value typed in a form with the college record: 'same', 'close' (rounding, spelling, short forms) or 'diff'.
+const ALIAS = { hr: 'humanresources', hrm: 'humanresources', scm: 'scmoperations', ops: 'operations', ba: 'businessanalytics', fin: 'finance', mkt: 'marketing', bangalore: 'bengaluru', banglore: 'bengaluru' };
+const ymd = (v) => { const t = String(v ?? '').trim(); let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`; m = t.match(/^(\d{1,2})[/.\\-](\d{1,2})[/.\\-](\d{4})$/); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+const lev = (a, b) => { if (Math.abs(a.length - b.length) > 2) return 3; const d = Array.from({ length: a.length + 1 }, (_, i) => [i]); for (let j = 1; j <= b.length; j++) d[0][j] = j; for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[a.length][b.length]; };
+export function compareTyped(a, b) {
+  const x = String(a ?? '').trim(), y = String(b ?? '').trim();
+  if (!x || !y) return 'same';
+  if (ymd(x) && ymd(y)) return ymd(x) === ymd(y) ? 'same' : 'diff';
+  const nx = parseFloat(x.replace(/%/g, '')), ny = parseFloat(y.replace(/%/g, ''));
+  if (/^[\d.]+\s*%?$/.test(x) && /^[\d.]+\s*%?$/.test(y)) { const g = Math.abs(nx - ny); return g < 0.01 ? 'same' : g <= 1 ? 'close' : 'diff'; }
+  const k = (v) => { const t = v.toLowerCase().replace(/[^a-z0-9]/g, ''); return ALIAS[t] || t; };
+  const p = k(x), q = k(y);
+  if (p === q) return 'same';
+  if ((p.length > 2 && q.startsWith(p)) || (q.length > 2 && p.startsWith(q)) || lev(p, q) <= 2) return 'close';
+  return 'diff';
+}
 const rolesText = (d, a) => (a.roles || []).map((x) => roleName(d, x)).filter(Boolean).join(' › ');
 
 export default function DriveDetail() {
@@ -54,7 +94,7 @@ export default function DriveDetail() {
         <div style={{ minWidth: 0 }}>
           <div className="pre">{[d.type, d.location, d.ctc ? lpa(d.ctc) : d.ctcText].filter(Boolean).join(' · ') || 'Opportunity'}</div>
           <div className="row wrap" style={{ gap: 10 }}><h1>{d.role || d.title || d.companyName}</h1><Chip tone={DS_TONE[d.status]}>{d.status}</Chip></div>
-          <p className="row wrap" style={{ gap: 8 }}><span>{d.companyName}{d.deadline ? ` · apply by ${fmtDeadline(d.deadline)} IST` : ''}{d.driveDate ? ` · drive on ${fmtDate(d.driveDate)}` : ''}</span>{d.status === 'Open' && d.deadline && <Countdown deadline={d.deadline} />}</p>
+          <p className="row wrap" style={{ gap: 8 }}><span>{d.companyName}{d.deadline ? ` · apply by ${fmtDeadline(d.deadline)} IST` : ''}{d.driveDate ? ` · drive on ${fmtDate(d.driveDate)}` : ''}</span>{d.status === 'Open' && d.deadline && <Countdown deadline={d.deadline} />}{(d.form?.formUrl || d.form?.formTitle) && <button className={`form-pill ${d.form.enabled === false ? 'off' : ''}`} onClick={() => setTab('form')} title={d.form.formTitle}><Icon n="form" size={13} />Google Form {d.form.enabled === false ? 'switched off' : d.form.connectedAt ? 'connected' : 'waiting'}</button>}</p>
         </div>
       </div>
       {W && <div className="acts">
@@ -128,11 +168,12 @@ function Candidates({ d, apps, onStudent }) {
   const [sort, th, setSort] = useSort({ key: 'applied', dir: 'desc' });
   const stages = stageList(d);
   const W = st.canWrite;
-  const rows = useMemo(() => apps.map((a) => ({ a, s: st.sById.get(a.studentId) })).filter((r) => r.s), [apps, st.sById]);
+  const rows = useMemo(() => apps.map((a) => ({ a, s: st.sById.get(a.studentId) })).filter((r) => r.s).map((r) => ({ ...r, el: candElig(st, d, r.a, r.s) })), [apps, st, d]);
+  const notOk = useMemo(() => rows.filter((r) => !r.el.ok).length, [rows]);
   const counts = useMemo(() => { const m = {}; rows.forEach(({ a }) => { const k = isClosed(a.stage) ? '__closed' : a.stage; m[k] = (m[k] || 0) + 1; }); return m; }, [rows]);
   const list = useMemo(() => {
     const t = dq.toLowerCase();
-    const l = rows.filter(({ a, s }) => (!stage || (stage === '__closed' ? isClosed(a.stage) : a.stage === stage)) && (!src || (src === '__flag' ? appFlags(a).length > 0 : (a.source || 'team') === src)) && (!roleF || (roleF === '__none' ? !a.role : roleF.startsWith('any:') ? (a.roles || []).includes(roleF.slice(4)) : a.role === roleF)) && (!t || `${fullName(s)} ${s.regNo} ${s.email} ${s.mobile}`.toLowerCase().includes(t)));
+    const l = rows.filter(({ a, s, el }) => (!stage || (stage === '__closed' ? isClosed(a.stage) : a.stage === stage)) && (!src || (src === '__flag' ? appFlags(a, el).length > 0 : src === '__inelig' ? !el.ok : src === '__ok' ? el.ok : (a.source || 'team') === src)) && (!roleF || (roleF === '__none' ? !a.role : roleF.startsWith('any:') ? (a.roles || []).includes(roleF.slice(4)) : a.role === roleF)) && (!t || `${fullName(s)} ${s.regNo} ${s.email} ${s.mobile}`.toLowerCase().includes(t)));
     return sortRows(l, sort, { name: (r) => fullName(r.s).toLowerCase(), stage: (r) => (isClosed(r.a.stage) ? -1 : stages.indexOf(r.a.stage)), applied: (r) => r.a.created, role: (r) => roleName(d, r.a.role).toLowerCase(), pg: (r) => (r.s.pgPct === '' ? '' : +r.s.pgPct), ug: (r) => (r.s.ugPct === '' ? '' : +r.s.ugPct), spec: (r) => r.s.spec1 });
   }, [rows, dq, stage, sort, stages, src, roleF, d]);
   const roleCount = useMemo(() => { const m = new Map(); rows.forEach(({ a }) => m.set(a.role || '', (m.get(a.role || '') || 0) + 1)); return m; }, [rows]);
@@ -144,18 +185,19 @@ function Candidates({ d, apps, onStudent }) {
 
   return <>
     <div className="toolbar">
-      <SearchBox value={q} onChange={setQ} placeholder="Search candidate…" style={{ flex: '1 1 180px', maxWidth: 260 }} />
-      <div style={{ overflowX: 'auto', maxWidth: '100%' }}><Seg value={stage} onChange={setStage} items={[{ k: '', l: 'All', n: rows.length }, ...stages.filter((s) => counts[s]).map((s) => ({ k: s, l: s, n: counts[s] })), counts.__closed && { k: '__closed', l: 'Closed out', n: counts.__closed }].filter(Boolean)} /></div>
-      <select className="select" style={{ width: 'auto', maxWidth: 160 }} value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Applied through"><option value="">All sources</option>{Object.entries(SOURCE_LABEL).filter(([k]) => rows.some(({ a }) => (a.source || 'team') === k)).map(([k, l]) => <option key={k} value={k}>{l} ({rows.filter(({ a }) => (a.source || 'team') === k).length})</option>)}{rows.some(({ a }) => appFlags(a).length) && <option value="__flag">Flagged: late or not eligible</option>}</select>
+      <SearchBox value={q} onChange={setQ} placeholder="Search candidate…" style={{ flex: '1 1 170px', maxWidth: 240 }} />
+      {Object.keys(counts).length > 1 && <div style={{ overflowX: 'auto', maxWidth: '100%' }}><Seg value={stage} onChange={setStage} items={[{ k: '', l: 'All', n: rows.length }, ...stages.filter((s) => counts[s]).map((s) => ({ k: s, l: s, n: counts[s] })), counts.__closed && { k: '__closed', l: 'Closed out', n: counts.__closed }].filter(Boolean)} /></div>}
+      <select className="select" style={{ width: 'auto', maxWidth: 160 }} value={src} onChange={(e) => setSrc(e.target.value)} aria-label="Source and eligibility"><option value="">All candidates</option><optgroup label="Applied through">{Object.entries(SOURCE_LABEL).filter(([k]) => rows.some(({ a }) => (a.source || 'team') === k)).map(([k, l]) => <option key={k} value={k}>{l} ({rows.filter(({ a }) => (a.source || 'team') === k).length})</option>)}</optgroup><optgroup label="Eligibility"><option value="__ok">Meets the rules ({rows.length - notOk})</option><option value="__inelig">Not eligible ({notOk})</option>{rows.some(({ a, el }) => appFlags(a, el).length) && <option value="__flag">Any flag (late, not eligible, role)</option>}</optgroup></select>
       {R && <select className="select" style={{ width: 'auto', maxWidth: 170 }} value={roleF} onChange={(e) => setRoleF(e.target.value)} aria-label="Role"><option value="">All roles</option><optgroup label="Being considered for">{d.roles.map((r) => <option key={r.id} value={r.id}>{r.name} ({roleCount.get(r.id) || 0})</option>)}</optgroup>{d.roleMode === 'multi' && <optgroup label="Chose, at any preference">{d.roles.map((r) => <option key={r.id} value={`any:${r.id}`}>{r.name} ({rows.filter(({ a }) => (a.roles || []).includes(r.id)).length})</option>)}</optgroup>}{roleCount.get('') ? <option value="__none">No role yet ({roleCount.get('')})</option> : null}</select>}
       <SortMenu sort={sort} onChange={setSort} options={[{ k: 'applied', dir: 'desc', l: 'Newest applied' }, { k: 'applied', dir: 'asc', l: 'Oldest applied' }, { k: 'stage', dir: 'desc', l: 'Furthest round' }, ...(R ? [{ k: 'role', dir: 'asc', l: 'Role' }] : []), { k: 'name', dir: 'asc', l: 'Name A–Z' }, { k: 'ug', dir: 'desc', l: 'Highest UG %' }, { k: 'pg', dir: 'desc', l: 'Highest PG %' }]} />
       <span className="grow" />
       <button className="btn" onClick={() => setExp(true)}><Icon n="down" />Export for company</button>
       {W && <button className="btn primary" onClick={() => setAdding(true)}><Icon n="plus" />Add candidates</button>}
     </div>
+    {notOk > 0 && src !== '__inelig' && <div className="note bad-note mb row wrap"><Icon n="alert" /><span className="grow"><b>{notOk} of {rows.length} candidates don’t meet this opportunity’s rules</b> on their college records ({describeEligibility(d.eligibility).slice(0, -1).join(', ') || 'see Details'}). Check them before sending the list to the company.</span><button className="btn sm" onClick={() => setSrc('__inelig')}>Show them</button></div>}
     <div className="card fill">{list.length ? <><div className="tbl-wrap"><table className={`tbl ${W ? 'has-chk' : ''}`}>
-      <thead><tr>{W && <th className="chk sc0"><input type="checkbox" checked={allOn} onChange={(e) => sel.setAll(ids, e.target.checked)} aria-label="Select page" /></th>}{th('Candidate', 'name', 'sc1')}{R && th('Role', 'role')}{th('Specialisation', 'spec')}{th('UG', 'ug', 'num')}{th('Current %', 'pg', 'num')}{th('Applied', 'applied')}{th('Round', 'stage')}<th>Progress</th><th>Flags & notes</th></tr></thead>
-      <tbody>{pg.items.map(({ a, s }) => <tr key={a.id} className={`click ${sel.has(a.id) ? 'sel' : ''}`} onClick={() => setOpen(a.id)}>
+      <thead><tr>{W && <th className="chk sc0"><input type="checkbox" checked={allOn} onChange={(e) => sel.setAll(ids, e.target.checked)} aria-label="Select page" /></th>}{th('Candidate', 'name', 'sc1')}{R && th('Role', 'role')}{th('Specialisation', 'spec')}{th('UG', 'ug', 'num')}{th('Current %', 'pg', 'num')}{th('Applied', 'applied')}{th('Round', 'stage')}<th>Progress</th><th>Eligibility & flags</th></tr></thead>
+      <tbody>{pg.items.map(({ a, s, el }) => <tr key={a.id} className={`click ${sel.has(a.id) ? 'sel' : ''} ${el.ok ? '' : 'inelig'}`} onClick={() => setOpen(a.id)}>
         {W && <td className="chk sc0" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.has(a.id)} onChange={() => sel.toggle(a.id)} aria-label="Select" /></td>}
         <td className="sc1" style={{ minWidth: 230 }}><Person name={fullName(s)} sub={`${s.regNo} · ${s.course || ''}`} /></td>
         {R && <td onClick={(e) => e.stopPropagation()} style={{ minWidth: 170 }}>{W ? <select className={`pill-select ${a.role ? 'role' : 'warn'}`} value={a.role || ''} onChange={(e) => setRole(a, e.target.value)} aria-label="Role">{!a.role && <option value="">Choose role…</option>}{d.roles.map((r) => <option key={r.id} value={r.id}>{(a.roles || []).includes(r.id) && (a.roles || []).length > 1 ? `${a.roles.indexOf(r.id) + 1}. ` : ''}{r.name}</option>)}</select> : <b className="small">{roleName(d, a.role) || '—'}</b>}{(a.roles || []).length > 1 && <div className="xs muted trunc" style={{ maxWidth: 200, marginTop: 3 }} title={rolesText(d, a)}>Prefers: {rolesText(d, a)}</div>}</td>}
@@ -164,7 +206,7 @@ function Candidates({ d, apps, onStudent }) {
         <td className="nowrap small">{fmtShort(a.created)}<div className="xs muted">{a.source === 'student' ? 'self, on portal' : a.source === 'form' ? <span style={{ color: 'var(--info)' }}>via Google Form</span> : a.source === 'import' ? 'imported' : 'by team'}</div></td>
         <td onClick={(e) => e.stopPropagation()}>{W ? <select className={`pill-select ${stageTone(d, a.stage)}`} value={a.stage} onChange={(e) => setOne(a, e.target.value)} aria-label="Round">{stages.map((x) => <option key={x}>{x}</option>)}<optgroup label="Close out">{CLOSED_OUTCOMES.map((x) => <option key={x}>{x}</option>)}</optgroup></select> : <StageChip drive={d} stage={a.stage} />}</td>
         <td><Rail drive={d} stage={a.stage} history={a.history} /></td>
-        <td className="small" style={{ maxWidth: 220 }}><div className="row wrap" style={{ gap: 4 }}>{appFlags(a).map((x) => <Chip key={x} tone={x === 'Late' ? 'warn' : 'bad'} title={x === 'Not eligible' ? (a.form?.ineligible || []).join('; ') : 'Submitted after the deadline or after applications closed'}>{x}</Chip>)}</div>{(a.attendance || a.remarks) ? <div className="xs muted trunc">{[a.attendance, a.remarks].filter(Boolean).join(' · ')}</div> : !appFlags(a).length && <span className="muted">—</span>}</td>
+        <td className="small flags-cell"><div className="row wrap" style={{ gap: 4 }}>{appFlags(a, el).map((x) => <Chip key={x} tone={x === 'Late' ? 'warn' : 'bad'} title={flagWhy(x, a, el)}>{x}</Chip>)}</div>{!el.ok && <div className="xs why">{el.reasons.join('; ')}</div>}{(a.attendance || a.remarks) ? <div className="xs muted trunc">{[a.attendance, a.remarks].filter(Boolean).join(' · ')}</div> : !appFlags(a, el).length && <span className="muted">—</span>}</td>
       </tr>)}</tbody></table></div>{pg.bar}</>
       : <Empty title={apps.length ? 'Nobody in this view' : 'No candidates yet'} action={W && !apps.length && <button className="btn primary" onClick={() => setAdding(true)}><Icon n="plus" />Add candidates</button>}>{apps.length ? 'Pick another round.' : d.status === 'Open' ? 'Eligible students can apply from their portal. You can also add candidates yourself or import a Google Form response sheet.' : 'Publish this opportunity so eligible students can apply, or add candidates yourself.'}</Empty>}
     </div>
@@ -187,6 +229,9 @@ function CandidateModal({ d, app, onClose, onStudent }) {
   const st = useStore(); const toast = useToast();
   const s = app && st.sById.get(app.studentId);
   const [f, setF] = useState(() => ({ stage: app?.stage, note: '', attendance: app?.attendance || '', remarks: app?.remarks || '', feedback: app?.feedback || '', interviewAt: app?.interviewAt || '' }));
+  const el = useMemo(() => (app && s ? candElig(st, d, app, s) : { ok: true, reasons: [] }), [st, d, app, s]);
+  const parts = useMemo(() => splitAnswers(d, app?.answers), [d, app]);
+  const diffs = parts.typed.filter((x) => x.key && compareTyped(x.v, x.key === '__name' ? fullName(s || {}) : s?.[x.key]) === 'diff').length;
   if (!app || !s) return null;
   const save = async () => { try { const r = await patch(`apps/${app.id}`, { ...f, stage: f.stage !== app.stage ? f.stage : undefined }); st.merge('apps', [r.app]); st.replace('offers', r.offers); st.merge('students', r.students); toast('Saved'); onClose(); } catch (e) { toast(e.message, { bad: true }); } };
   const W = st.canWrite;
@@ -196,7 +241,7 @@ function CandidateModal({ d, app, onClose, onStudent }) {
       <div>
         <h3 className="serif" style={{ fontSize: 15 }}>Selection progress</h3>
         <Track drive={d} app={app} />
-        <p className="xs muted mt">Applied {fmtDT(app.created)} · {app.source === 'student' ? 'by the student' : app.source === 'import' ? 'imported' : 'added by the team'}</p>
+        <p className="xs muted mt">Applied {fmtDT(app.created)} · {SOURCE_TEXT[app.source] || 'added by the team'}</p>
         {(app.history || []).length > 1 && <details><summary className="small" style={{ cursor: 'pointer' }}>Full history</summary>{app.history.map((h, i) => <div key={i} className="xs muted">{fmtDT(h.at)} — {h.stage}{h.note ? ` (${h.note})` : ''}{h.by ? ` · ${h.by}` : ''}</div>)}</details>}
       </div>
       <div className="col" style={{ gap: 12 }}>
@@ -210,7 +255,11 @@ function CandidateModal({ d, app, onClose, onStudent }) {
         <Field label="Company feedback (team only)"><textarea className="textarea" value={f.feedback} disabled={!W} onChange={(e) => setF({ ...f, feedback: e.target.value })} /></Field>
       </div>
     </div>
-    {Object.keys(app.answers || {}).length > 0 && <><h3 className="serif mt" style={{ fontSize: 15 }}>Answers</h3><dl className="kv">{Object.entries(app.answers).map(([k, v]) => <Fragment key={k}><dt>{(d.questions || []).find((q) => q.id === k)?.label || k}</dt><dd>{String(v) || '—'}</dd></Fragment>)}</dl></>}
+    {!el.ok && <div className="note bad-note mt"><b>Not eligible on college records:</b> {el.reasons.join('; ')}</div>}
+    {parts.own.length > 0 && <><h3 className="mt" style={{ fontSize: 15 }}>Answers for this opportunity</h3><dl className="kv">{parts.own.map((x) => <Fragment key={x.key}><dt>{x.q}</dt><dd>{String(x.v) || '—'}</dd></Fragment>)}</dl></>}
+    {parts.typed.length > 0 && <details className="mt typed"><summary><b>Details the student typed in the form</b> <span className="small muted">· {parts.typed.length} fields{diffs ? <>, <span style={{ color: 'var(--bad)' }}>{diffs} differ from college records</span></> : ', none conflict with college records'}</span></summary>
+      <table className="tbl compact mt8"><thead><tr><th>Question</th><th>In the form</th><th>College record</th></tr></thead><tbody>{parts.typed.map((x) => { const rec = x.key === '__name' ? fullName(s) : x.key ? s[x.key] : ''; const c = x.key ? compareTyped(x.v, rec) : 'same'; return <tr key={x.q} className={c === 'same' ? '' : c} title={c === 'close' ? 'Nearly the same (rounding, spelling or short form)' : c === 'diff' ? 'Differs from the college record' : ''}><td className="small">{x.q}</td><td className="small">{String(x.v) || '—'}</td><td className="small">{x.key ? (String(rec ?? '') || <span className="muted">empty</span>) : <span className="muted">—</span>}</td></tr>; })}</tbody></table>
+      <p className="xs muted">The portal and company exports use the college record. Empty profile fields were filled from the form; nothing else was changed.</p></details>}
   </Modal>;
 }
 
@@ -282,7 +331,7 @@ function EligibleList({ d, apps, onStudent }) {
   return <>
     <div className="toolbar"><Seg value={showNo ? 'no' : 'ok'} onChange={(v) => setShowNo(v === 'no')} items={[{ k: 'ok', l: 'Eligible, not applied', n: ok.length }, { k: 'no', l: 'Not eligible', n: no.length }]} /><span className="grow" />{!showNo && <><button className="btn" onClick={exp}><Icon n="down" />Export list</button>{st.canWrite && ok.length > 0 && <button className="btn" onClick={async () => { if (!(await confirm({ title: `Add all ${ok.length} as candidates?`, body: 'Use this when the company wants every eligible profile. They start at “Profile Submitted”.', ok: 'Add all' }))) return; try { const r = await post(`drives/${d.id}/applicants`, { studentIds: ok.map((x) => x.s.id), stage: 'Profile Submitted' }); st.merge('apps', r.added); toast(`${r.added.length} added`); } catch (e) { toast(e.message, { bad: true }); } }}>Add all as candidates</button>}</>}</div>
     {!showNo && d.status === 'Open' && ok.length > 0 && <div className="note mb">These students can apply now but haven’t. Export the list to remind them on your WhatsApp group or by mail.</div>}
-    <div className="card">{list.length ? <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Student</th><th>Specialisation</th><th className="num">UG</th><th className="num">Current %</th><th>{showNo ? 'Reason' : 'Contact'}</th></tr></thead><tbody>
+    <div className="card">{list.length ? <div className="tbl-wrap"><table className="tbl"><thead><tr><th>Student</th><th>Specialisation</th><th className="num">UG</th><th className="num">PG</th><th>{showNo ? 'Reason' : 'Contact'}</th></tr></thead><tbody>
       {list.slice(0, 400).map(({ s, r }) => <tr key={s.id} className="click" onClick={() => onStudent(s.id)}><td><div className="who"><b>{fullName(s)}</b><span>{s.regNo} · {s.course}</span></div></td><td className="small">{s.spec1 || '—'}{s.spec2 ? ' / ' + s.spec2 : ''}</td><td className="num">{pct(s.ugPct)}</td><td className="num">{pct(s.pgPct)}</td><td className="small">{showNo ? r.reasons.join('; ') : `${s.mobile || ''} ${s.email || ''}`}</td></tr>)}
     </tbody></table></div> : <Empty title={showNo ? 'Everyone is eligible' : 'Nobody left'}>{showNo ? '' : 'Every eligible student has applied or been added.'}</Empty>}</div>
   </>;
@@ -427,15 +476,19 @@ function ImportResponses({ d, onDone }) {
 const EXP_DEFAULT = ['regNo', 'firstName', 'lastName', 'gender', 'dob', 'email', 'mobile', 'course', 'spec1', 'spec2', 'tenthPct', 'twelfthPct', 'ugCourse', 'ugPct', 'pgPct', 'city', 'state', 'languages', 'resumeUrl'];
 function ExportModal({ d, apps, onClose }) {
   const st = useStore();
+  const elOf = (a) => { const s = st.sById.get(a.studentId); return s ? candElig(st, d, a, s) : { ok: true, reasons: [] }; };
   const [cols, setCols] = useState(EXP_DEFAULT);
   const [withStage, setWithStage] = useState(true);
   const [withAns, setWithAns] = useState(true);
   const qs = d.questions || [];
-  const ansKeys = [...new Set(apps.flatMap((a) => Object.keys(a.answers || {})))];
+  const [withTyped, setWithTyped] = useState(false);
+  const allKeys = [...new Set(apps.flatMap((a) => Object.keys(a.answers || {})))];
+  const typedKeys = new Set(splitAnswers(d, Object.fromEntries(allKeys.map((k) => [k, '']))).typed.map((x) => x.q));
+  const ansKeys = allKeys.filter((k) => withTyped || !typedKeys.has(k));
   const fname = `${d.companyName.replace(/[^\w]+/g, '-')}-${(d.role || '').replace(/[^\w]+/g, '-')}-candidates-${todayISO()}`;
   const go = () => {
-    const head = ['S. No', ...cols.map((k) => FIELD[k].label), ...(withAns ? ansKeys.map((k) => qs.find((q) => q.id === k)?.label || k) : []), ...(withStage ? ['Round', 'Attendance', 'Applied on', 'Applied through', 'Flags', 'Resume version'] : []), ...(hasRoles(d) ? ['Role', 'Role preferences'] : [])];
-    const rows = apps.map((a, i) => { const s = st.sById.get(a.studentId) || {}; return [i + 1, ...cols.map((k) => (k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? '')), ...(withAns ? ansKeys.map((k) => a.answers?.[k] ?? '') : []), ...(withStage ? [a.stage, a.attendance || '', String(a.created || '').slice(0, 10), SOURCE_LABEL[a.source] || 'Added by team', appFlags(a).join(', '), a.resumeLabel || 'Main resume'] : []), ...(hasRoles(d) ? [roleName(d, a.role), rolesText(d, a)] : [])]; });
+    const head = ['S. No', ...cols.map((k) => FIELD[k].label), ...(withAns ? ansKeys.map((k) => qs.find((q) => q.id === k)?.label || k) : []), ...(withStage ? ['Round', 'Attendance', 'Applied on', 'Applied through', 'Eligibility', 'Flags', 'Resume version'] : []), ...(hasRoles(d) ? ['Role', 'Role preferences'] : [])];
+    const rows = apps.map((a, i) => { const s = st.sById.get(a.studentId) || {}; return [i + 1, ...cols.map((k) => (k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? '')), ...(withAns ? ansKeys.map((k) => a.answers?.[k] ?? '') : []), ...(withStage ? (() => { const el = elOf(a); return [a.stage, a.attendance || '', String(a.created || '').slice(0, 10), SOURCE_LABEL[a.source] || 'Added by team', el.ok ? 'Eligible' : `Not eligible: ${el.reasons.join('; ')}`, appFlags(a, el).join(', '), a.resumeLabel || 'Main resume']; })() : []), ...(hasRoles(d) ? [roleName(d, a.role), rolesText(d, a)] : [])]; });
     const sheets = [{ name: 'All candidates', rows: [head, ...rows] }];
     // one sheet per role (by the role each candidate is being considered for)
     if (hasRoles(d)) for (const r of d.roles) { const mine = rows.filter((_, i) => apps[i].role === r.id).map((row, k) => [k + 1, ...row.slice(1)]); if (mine.length) sheets.push({ name: r.name.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31), rows: [head, ...mine] }); }
@@ -443,12 +496,12 @@ function ExportModal({ d, apps, onClose }) {
     onClose();
   };
   const goJson = () => {
-    downloadJson(`${fname}.json`, { opportunity: { company: d.companyName, role: d.role, type: d.type, ctc: d.ctc, driveDate: d.driveDate, rounds: stageList(d) }, exportedAt: new Date().toISOString(), candidates: apps.map((a) => { const s = st.sById.get(a.studentId) || {}; return { ...Object.fromEntries(cols.map((k) => [k, k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? ''])), ...(withAns ? { answers: Object.fromEntries(Object.entries(a.answers || {}).map(([k, v]) => [qs.find((q) => q.id === k)?.label || k, v])) } : {}), ...(withStage ? { round: a.stage, attendance: a.attendance || '', appliedOn: String(a.created || '').slice(0, 10), appliedThrough: SOURCE_LABEL[a.source] || 'Added by team', flags: appFlags(a), ...(hasRoles(d) ? { role: roleName(d, a.role), rolePreferences: (a.roles || []).map((x) => roleName(d, x)) } : {}), history: (a.history || []).map((h) => ({ round: h.stage, at: h.at })) } : {}) }; }) });
+    downloadJson(`${fname}.json`, { opportunity: { company: d.companyName, role: d.role, type: d.type, ctc: d.ctc, driveDate: d.driveDate, rounds: stageList(d) }, exportedAt: new Date().toISOString(), candidates: apps.map((a) => { const s = st.sById.get(a.studentId) || {}; return { ...Object.fromEntries(cols.map((k) => [k, k === 'resumeUrl' ? a.resumeUrl || s.resumeUrl || '' : s[k] ?? ''])), ...(withAns ? { answers: Object.fromEntries(Object.entries(a.answers || {}).filter(([k]) => withTyped || !typedKeys.has(k)).map(([k, v]) => [qs.find((q) => q.id === k)?.label || k, v])) } : {}), ...(withStage ? { round: a.stage, attendance: a.attendance || '', appliedOn: String(a.created || '').slice(0, 10), appliedThrough: SOURCE_LABEL[a.source] || 'Added by team', eligible: elOf(a).ok, notEligibleBecause: elOf(a).reasons, flags: appFlags(a, elOf(a)), ...(hasRoles(d) ? { role: roleName(d, a.role), rolePreferences: (a.roles || []).map((x) => roleName(d, x)) } : {}), history: (a.history || []).map((h) => ({ round: h.stage, at: h.at })) } : {}) }; }) });
     onClose();
   };
   return <Modal size="wide" title={`Export ${apps.length} candidates`} sub="Choose the columns the company asked for. Private ID numbers are never included." onClose={onClose} footer={<><button className="btn" onClick={() => setCols(EXP_DEFAULT)}>Default columns</button><span className="grow" /><button className="btn" onClick={onClose}>Cancel</button><button className="btn" onClick={goJson}>Download JSON</button><button className="btn primary" onClick={go}><Icon n="down" />Download Excel</button></>}>
     <div className="form-grid">{FIELDS.filter((f) => !f.sensitive).map((f) => <label key={f.key} className="check small"><input type="checkbox" checked={cols.includes(f.key)} onChange={(e) => setCols(e.target.checked ? FIELDS.map((x) => x.key).filter((k) => k === f.key || cols.includes(k)) : cols.filter((k) => k !== f.key))} />{f.label}</label>)}</div>
-    <div className="row wrap mt"><label className="check"><input type="checkbox" checked={withAns} onChange={(e) => setWithAns(e.target.checked)} />Answers to this opportunity’s questions</label><label className="check"><input type="checkbox" checked={withStage} onChange={(e) => setWithStage(e.target.checked)} />Round, attendance and applied date</label></div>
+    <div className="row wrap mt"><label className="check"><input type="checkbox" checked={withAns} onChange={(e) => setWithAns(e.target.checked)} />Answers to this opportunity’s questions</label>{typedKeys.size > 0 && withAns && <label className="check"><input type="checkbox" checked={withTyped} onChange={(e) => setWithTyped(e.target.checked)} />Also the details as typed in the form ({typedKeys.size} columns; college records are used otherwise)</label>}<label className="check"><input type="checkbox" checked={withStage} onChange={(e) => setWithStage(e.target.checked)} />Round, attendance and applied date</label></div>
   </Modal>;
 }
 
@@ -468,7 +521,7 @@ function About({ d }) {
     </div>
     <div className="col" style={{ gap: 16 }}>
       <div className="card pad"><h3>Round schedule</h3><p className="small muted" style={{ marginTop: -6 }}>Students see these on their application timeline.</p>
-        {stageList(d).map((s) => <div key={s} className="row mb8"><span className="small" style={{ width: 150 }}>{s}</span><input className="input sm" style={{ width: 150 }} value={rounds[s]?.date || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), date: e.target.value } })} placeholder="Date / time" /><input className="input sm grow" value={rounds[s]?.venue || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), venue: e.target.value } })} placeholder="Venue / link" /></div>)}
+        {stageList(d).map((s) => <div key={s} className="rs-row"><span className="small">{s}</span><input className="input sm" value={rounds[s]?.date || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), date: e.target.value } })} placeholder="Date / time" /><input className="input sm grow" value={rounds[s]?.venue || ''} disabled={!st.canWrite} onChange={(e) => setRounds({ ...rounds, [s]: { ...(rounds[s] || {}), venue: e.target.value } })} placeholder="Venue / link" /></div>)}
         {st.canWrite && <button className="btn primary sm" disabled={!dirty} onClick={save}>Save schedule</button>}
       </div>
       <div className="card pad"><h3>Company contact</h3><dl className="kv"><dt>HR</dt><dd>{d.hrName || '—'}</dd><dt>Email</dt><dd>{d.hrEmail || '—'}</dd><dt>Phone</dt><dd>{d.hrPhone || '—'}</dd><dt>Bond</dt><dd>{d.bond || '—'}</dd><dt>Openings</dt><dd>{d.openings || '—'}</dd><dt>Received</dt><dd>{fmtDate(d.received)}</dd><dt>Published</dt><dd>{fmtDT(d.publishedAt)}</dd></dl>

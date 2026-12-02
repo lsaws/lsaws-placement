@@ -13,7 +13,7 @@ Open an issue with the **Feature request** template. Describe the placement-cell
 2. Install and build: `npm install` then `npm run build`.
 3. To run it locally with the API and a local database you need Cloudflare's `wrangler`:
    `npx wrangler pages dev dist` with a `wrangler.toml` made from `wrangler.example.toml` and a `.dev.vars` file holding `SESSION_SECRET`, `SETUP_KEY` and `ADMIN_EMAILS`. Load `demo/LSAWS-demo-data.xlsx` to get realistic, fictional data.
-   To test emails without Google, add `MAIL_ALLOW_LOCAL=1` to `.dev.vars`: *My email* then accepts an `http://127.0.0.1:<port>/` link, so you can point it at a small local stand-in that answers like the Apps Script. Never set this variable on a real deployment.
+   To test emails without Google, add `MAIL_ALLOW_LOCAL=1` to `.dev.vars`: *My Google account* then accepts an `http://127.0.0.1:<port>/` link, so you can point it at a small local stand-in that answers like the Apps Script. Never set this variable on a real deployment.
 4. Keep changes focused; one topic per pull request.
 5. Open a pull request using the template, with screenshots for UI changes.
 

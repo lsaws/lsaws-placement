@@ -90,8 +90,8 @@ Share the link with: *Open the link → **First-time student** → your register
 
 ## Daily work
 - **New opportunity**: details → **Job description** (skills, about the company, responsibilities, who should apply, pay & perks, timings, documents, reporting; formatting toolbar, Tidy paste, Preview) → **Eligibility** (programme, major/minor, minimum X / XII / UG / current-programme %, backlogs, UG degree, gender, batch, placed-student rule; live eligible list) → **Selection rounds** (LS Forge defaults, templates, round library) → **Roles** (optional: several positions in one drive; students choose one or rank several) → **Application questions** → **Publish to students**, which first shows **Check and publish**: the student view, how many qualify, warnings, and optional email boxes (unticked by default).
-- **Email students (optional)**: each team member connects their own Google account once in **Settings & data → My email** (copy the script → script.google.com → run *authorize* → Deploy as *Web app*, Execute as *Me*, access *Anyone* → paste the /exec link → Connect, which sends a test email). College Google accounts send to about 1,500 people a day; any over the limit wait behind a *Send the rest now* button. If *Anyone* isn't offered, the college's Google admin has blocked public web apps.
-- **Google Form applications**: opportunity → **Google Form** tab → **Set up a Google Form** → copy the script → in the form, ⋮ → Apps Script → paste → run *setUp* → allow. setUp adds register number, name, mobile, an optional resume link and (with roles) the role question, and turns on verified email collection. Responses arrive by themselves; unmatched ones wait in the form inbox.
+- **Your Google account (optional)**: each team member connects their own Google account once in **Settings & data → My Google account** (copy the script → script.google.com → run *authorize* → Deploy as a web app, *Execute as: Me*, *Who has access: Anyone* → paste the /exec link). The portal can then email eligible students from that account when publishing, and create each opportunity's Google Form in that account's Drive with one click. College Google accounts send to about 1,500 people a day; any over the limit wait behind a *Send the rest now* button. If *Anyone* isn't offered, the college's Google admin has blocked public web apps. Connections made before 1.3.0 can email but not create forms until the script is updated (the page shows how).
+- **Google Form applications**: opportunity → **Google Form** tab → **Create Google Form** or **Connect a form you already have** (paste its editor link; earlier responses are brought in), both with a connected Google account, or **Show the script** → paste it at script.google.com and run *createForm* (new form) or, inside an existing form's Apps Script, run *setUp*.
 - **Share**: the opportunity's **Share** button builds a WhatsApp / email message with the portal and form links.
 - **After each round**: opportunity → **Update round results** → paste the company's list (register numbers, emails, mobiles or names) → choose the round → optionally close out everyone else at the previous round.
 - **Selected = offer**: reaching *Selected* records an offer and marks the student Placed. Add CTC, joining date and offer letter in **Offers**.
@@ -126,3 +126,11 @@ functions/_lib/intake.js    Google Form responses → candidates / form inbox
 functions/_lib/mail.js      optional opportunity emails through the publisher's own Apps Script
 ```
 Sign-in: PBKDF2 password hashes, signed HttpOnly session cookie (14 days), optional Google sign-in, attempt limiting on sign-in and activation.
+
+
+## Optional: AI reading of job descriptions
+*Fill from JD* works without this. To add AI wording (Cloudflare Workers AI, free allowance of about 10,000 neurons a day, roughly 20–30 JDs):
+1. Cloudflare dashboard → **Workers & Pages** → your Pages project → **Settings** → **Bindings** → **Add** → **Workers AI**.
+2. Variable name `AI` → **Save**.
+3. **Deployments** → latest → **⋯ → Retry deployment**.
+The *Fill from JD* window then offers **Use AI for better wording**; when the allowance runs out it uses the built-in reader.

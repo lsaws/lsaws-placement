@@ -10,11 +10,12 @@ import { post, patch } from '../lib/api.js';
 import { JDEditor } from '../components/JobDescription.jsx';
 import { CompanyLogo } from '../ui.jsx';
 import { fmtDeadline } from '../../shared/time.js';
+import JdAutofill from './JdAutofill.jsx';
 
 const QTYPES = [['text', 'Short answer'], ['textarea', 'Paragraph'], ['yesno', 'Yes / No'], ['select', 'Choose one'], ['number', 'Number'], ['url', 'Link']];
 const COMMON_Q = ['Preferred role', 'Are you ready to relocate?', 'Do you have a valid driving licence?', 'Can you ride a two-wheeler?', 'Current location (full address)', 'Do you have any backlogs?', 'Expected CTC', 'Notice / availability date'];
 
-export default function DriveEditor({ drive, onClose, onSaved }) {
+export default function DriveEditor({ drive, onClose, onSaved, startWithJD }) {
   const st = useStore(); const toast = useToast();
   const isNew = !drive?.id;
   const [d, setD] = useState(() => ({
@@ -23,6 +24,7 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
     eligibility: { ...DEFAULT_ELIGIBILITY(), placedPolicy: st.settings.defaultPlacedPolicy, batches: st.settings.currentBatch ? [st.settings.currentBatch] : [], ...(drive?.eligibility || {}) },
   }));
   const [tab, setTab] = useState('details');
+  const [jdOpen, setJdOpen] = useState(!!startWithJD);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(false);
   const [newStage, setNewStage] = useState('');
@@ -56,12 +58,14 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
     } catch (e) { toast(e.message, { bad: true }); } finally { setBusy(false); }
   };
 
-  return <Modal size="xwide" title={isNew ? 'New opportunity' : `Edit: ${drive.companyName}`} sub="Students see an opportunity only after it is published (status Open)." onClose={onClose}
+  return <>
+<Modal size="xwide" title={isNew ? 'New opportunity' : `Edit: ${drive.companyName}`} sub="Students see an opportunity only after it is published (status Open)." onClose={onClose}
     footer={<><span className="small muted grow"><b className="tnum" style={{ color: 'var(--ink)' }}>{elig.ok.length}</b> of {st.students.length} students eligible</span><button className="btn" onClick={onClose}>Cancel</button>
       {isNew ? <><button className="btn" disabled={busy} onClick={() => save('Draft')}>Save as draft</button><button className="btn primary" disabled={busy} onClick={() => { if (!d.companyName?.trim()) { setTab('details'); return toast('Company name is required', { bad: true }); } setPreview(true); }}>Publish to students</button></> : <button className="btn primary" disabled={busy} onClick={() => (d.status === 'Open' && drive.status !== 'Open' ? setPreview(true) : save())}>Save changes</button>}</>}>
     <Tabs value={tab} onChange={setTab} tabs={[{ k: 'details', l: 'Details' }, { k: 'jd', l: 'Job description' }, { k: 'elig', l: 'Eligibility', n: elig.ok.length }, { k: 'roles', l: 'Roles', n: (d.roles || []).length || null }, { k: 'stages', l: 'Selection rounds', n: d.stages.length }, { k: 'questions', l: 'Application questions', n: d.questions.length }, { k: 'settings', l: 'Visibility' }]} />
 
     {tab === 'details' && <div className="col" style={{ gap: 16 }}>
+      <div className="af-cta"><Icon n="file" size={18} /><span className="grow"><b>Have the company’s email or JD?</b> <span className="muted">Paste it or drop the files: the details, description, eligibility and roles are filled in for you to check.</span></span><button className="btn sm primary" onClick={() => setJdOpen(true)}>Fill from JD</button></div>
       <div className="form-grid">
         <Field label="Company" req><input className="input" list="co-list" value={d.companyName || ''} onChange={(e) => companyPick(e.target.value)} placeholder="Start typing…" /><datalist id="co-list">{st.companies.map((c) => <option key={c.id} value={c.name} />)}</datalist></Field>
         <Field label="Role / designation" req><input className="input" value={d.role || ''} onChange={set('role')} placeholder="e.g. Management Trainee – Sales" /></Field>
@@ -150,7 +154,9 @@ export default function DriveEditor({ drive, onClose, onSaved }) {
       <label className="check"><input type="checkbox" checked={d.allowWithdraw !== false} onChange={set('allowWithdraw')} />Students may withdraw their application before shortlisting</label>
     </div>}
     {preview && <PublishPreview d={d} onClose={() => setPreview(false)} onConfirm={async (o) => { await save('Open', async (saved) => { setPreview(false); await emailAfterPublish(saved, o, st, toast); }); }} />}
-  </Modal>;
+  </Modal>
+  {jdOpen && <JdAutofill d={d} onClose={() => setJdOpen(false)} onApply={(patch, n) => { setD((cur) => ({ ...cur, ...patch, jd: { ...(cur.jd || {}), ...(patch.jd || {}) } })); setJdOpen(false); toast(`Filled ${n} items from the JD. Check each tab, then save.`); }} />}
+  </>;
 }
 
 // Several roles in one opportunity: students choose one, or several in order of preference.
